@@ -465,13 +465,22 @@ async function loadBillingStatus(user) {
   try {
     const { data: sessionData } = await supabase.auth.getSession();
     const token = sessionData.session?.access_token;
-    const response = await fetch("/api/billing/status", { headers: { Authorization: "Bearer " + token } });
+    const response = await fetch("/api/billing/status", { headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" } });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Billing details unavailable.");
+    let hostingHealth = { connected: false, message: "Hosting status could not be verified. Your DEVPAGES account remains available." };
+    try {
+      const healthResponse = await fetch("/api/hosting/status", { headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }, cache: "no-store" });
+      const healthPayload = await healthResponse.json();
+      if (healthResponse.ok && healthPayload.hosting) hostingHealth = healthPayload.hosting;
+      else if (healthResponse.status === 401) throw new Error("Your session has expired. Please sign in again.");
+    } catch (healthError) {
+      hostingHealth = { connected: false, message: healthError.message || "Hosting status could not be verified. Your DEVPAGES account remains available." };
+    }
     const money = (value) => "₦" + Number(value).toLocaleString("en-NG");
     const domainForm = $("domain-create-form");
     const connectButton = $("cloudflare-connect-button");
-    const hostingReady = Boolean(payload.account?.hosting_connected);
+    const hostingReady = Boolean(hostingHealth.connected);
     const setupScreen = $("hosting-setup-screen");
     const retryHosting = $("retry-hosting-check");
     const connectionStatus = $("hosting-connection-status");
@@ -481,7 +490,7 @@ async function loadBillingStatus(user) {
     const dashNote = document.querySelector(".dash-note");
     const authMessage = $("auth-message");
     if (setupScreen) setupScreen.hidden = hostingReady;
-    if (connectionStatus) connectionStatus.textContent = hostingReady ? "DEVPAGES managed hosting is connected" : "DEVPAGES is still preparing the hosting connection";
+    if (connectionStatus) connectionStatus.textContent = hostingReady ? hostingHealth.message : hostingHealth.message;
     if (retryHosting && !retryHosting.dataset.bound) {
       retryHosting.dataset.bound = "1";
       retryHosting.addEventListener("click", async () => {
@@ -494,11 +503,10 @@ async function loadBillingStatus(user) {
         }
       });
     }
-    if (overviewGrid) overviewGrid.hidden = !hostingReady;
-    if (welcome) welcome.hidden = !hostingReady;
-
-    if (dashNote) dashNote.hidden = !hostingReady;
-    if (authMessage) authMessage.hidden = !hostingReady;
+    if (overviewGrid) overviewGrid.hidden = false;
+    if (welcome) welcome.hidden = false;
+    if (dashNote) dashNote.hidden = false;
+    if (authMessage) authMessage.hidden = false;
     const websitesEmpty = $("websites-empty-state");
     if (websitesEmpty) websitesEmpty.hidden = hostingReady;
     for (const sectionId of ["projects-card","domains-section"]) {
@@ -511,11 +519,11 @@ async function loadBillingStatus(user) {
       domainForm.style.opacity = payload.account.hosting_connected ? "1" : ".45";
     }
     const cloudflareStatus = $("cloudflare-status");
-    if (cloudflareStatus) cloudflareStatus.textContent = payload.account.hosting_connected ? "DEVPAGES hosting is connected" : "Hosting setup in progress";
+    if (cloudflareStatus) cloudflareStatus.textContent = hostingHealth.message;
     const projectStatus = $("project-status");
-    if (projectStatus) projectStatus.textContent = payload.account.hosting_connected ? "Hosting access enabled" : "Hosting access locked";
+    if (projectStatus) projectStatus.textContent = hostingReady ? "Hosting access enabled" : "Hosting access waiting for platform connection";
     summary.textContent = !payload.account.hosting_connected
-      ? "DEVPAGES hosting is temporarily unavailable. Please try again later."
+      ? hostingHealth.message
       : payload.account.promo_eligible && payload.promotion.active
         ? "Launch promotion active until 16 January 2027. Each eligible domain has its own countdown."
         : "Per domain: " + money(payload.pricing.setup_ngn) + " setup + " + money(payload.pricing.renewal_ngn) + " every 30 days.";
