@@ -1,4 +1,18 @@
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm";
+let createClient;
+try {
+  ({ createClient } = await import("https://esm.sh/@supabase/supabase-js@2.102.0"));
+} catch (primaryImportError) {
+  try {
+    ({ createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm"));
+  } catch (fallbackImportError) {
+    const loginMessage = document.getElementById("auth-message");
+    if (loginMessage) {
+      loginMessage.textContent = "Secure sign-in could not load. Check your connection, refresh this page and try again.";
+      loginMessage.className = "auth-message show error";
+    }
+    throw fallbackImportError;
+  }
+}
 
 const supabase = createClient(
   "https://xkkczzhjffocfywjlukr.supabase.co",
@@ -230,6 +244,7 @@ if (loginForm) {
       setBusy(button, false);
     }
   });
+  window.__devpagesLoginReady = true;
 }
 
 const resetForm = $("reset-form");
