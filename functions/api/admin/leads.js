@@ -22,9 +22,9 @@ function parseRaw(raw) {
 export async function onRequestGet({request,env}) {
  const admin=await requirePartnerAdmin(request,env); if(!admin)return json({error:"Administrator access required."},403);
  const [leads,partners,reports]=await Promise.all([
-  env.DB.prepare("SELECT l.*,u.email AS partner_email FROM leads l LEFT JOIN users u ON u.id=l.claimed_by ORDER BY l.created_at DESC LIMIT 1000").all(),
-  env.DB.prepare("SELECT p.user_id,p.status,p.fee_status,u.email FROM partner_profiles p LEFT JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC").all(),
-  env.DB.prepare("SELECT r.*,l.business_name,u.email AS partner_email FROM lead_reports r JOIN leads l ON l.id=r.lead_id LEFT JOIN users u ON u.id=r.partner_user_id ORDER BY r.submitted_at DESC LIMIT 300").all(),
+  env.DB.prepare("SELECT l.*,p.email AS partner_email FROM leads l LEFT JOIN partner_profiles p ON p.user_id=l.claimed_by ORDER BY l.created_at DESC LIMIT 1000").all(),
+  env.DB.prepare("SELECT p.user_id,p.email,p.status,p.fee_status,p.portfolio_hostname,p.created_at FROM partner_profiles p ORDER BY p.created_at DESC").all(),
+  env.DB.prepare("SELECT r.*,l.business_name,p.email AS partner_email FROM lead_reports r JOIN leads l ON l.id=r.lead_id LEFT JOIN partner_profiles p ON p.user_id=r.partner_user_id ORDER BY r.submitted_at DESC LIMIT 300").all(),
  ]);
  const evidence=await env.DB.prepare("SELECT id,report_id,lead_id,partner_user_id,object_key,mime_type,byte_size,uploaded_at FROM lead_evidence ORDER BY uploaded_at DESC LIMIT 1000").all();
  return json({leads:leads.results||[],partners:partners.results||[],reports:reports.results||[],evidence:evidence.results||[]});
