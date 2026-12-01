@@ -44,10 +44,9 @@ export async function onRequestPost({request,env}) {
       invite=await env.DB.prepare("SELECT * FROM partner_invitations WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND uses_count<max_uses").bind(await sha256Hex(inviteCode)).first();
     }
     if(invite?.fee_waived) {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,invitation_id,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','waived',1000,?,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,status='pending',fee_status='waived',invitation_id=excluded.invitation_id,portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,user.email.toLowerCase(),invite.id,portfolio,"2026-12-01"),
-        env.DB.prepare("UPDATE partner_invitations SET uses_count=uses_count+1 WHERE id=? AND uses_count<max_uses").bind(invite.id)
-      ]);
+      const consumed=await env.DB.prepare("UPDATE partner_invitations SET uses_count=uses_count+1 WHERE id=? AND revoked_at IS NULL AND uses_count<max_uses AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))").bind(invite.id).run();
+      if(!consumed.meta?.changes)return json({error:"This invitation link has reached its usage limit or expired."},409);
+      await env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,invitation_id,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','waived',1000,?,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,status='pending',fee_status='waived',invitation_id=excluded.invitation_id,portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,user.email.toLowerCase(),invite.id,portfolio,"2026-12-01").run();
       await logPartner(env,user,"application_submitted",{fee_status:"waived",portfolio},user.id,null,"partner");
       return json({success:true,fee_waived:true,status:"pending",message:"Application submitted. DEVPAGES will review it."});
     }
