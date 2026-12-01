@@ -409,11 +409,41 @@ async function loadDeveloperProfile(user) {
   const form = $("developer-profile-form");
   if (!form) return;
   const note = $("developer-profile-message");
+  const profileLink = $("developer-profile-link");
+  if (note) {
+    note.textContent = "Loading your developer profile…";
+    note.style.color = "#9db9e8";
+  }
   try {
-    const { data: profile, error } = await supabase.from("developer_profiles")
-      .select("slug,display_name,bio,website_url,show_credit,avatar_url")
-      .eq("id", user.id).single();
-    if (error) throw error;
+    // Fetch the profile through Supabase REST with the persisted access token.
+    // This avoids a Supabase-js query hanging indefinitely on a stalled client request.
+    const session = readSavedAccountSession();
+    if (!session?.access_token) throw new Error("Your sign-in session is unavailable. Please sign in again.");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    let profileRows;
+    try {
+      const response = await fetch(
+        "https://xkkczzhjffocfywjlukr.supabase.co/rest/v1/developer_profiles?select=slug,display_name,bio,website_url,show_credit,avatar_url&id=eq." + encodeURIComponent(user.id),
+        {
+          headers: {
+            apikey: "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
+            Authorization: "Bearer " + session.access_token,
+            Accept: "application/json"
+          },
+          cache: "no-store",
+          signal: controller.signal
+        }
+      );
+      const responseText = await response.text();
+      if (!response.ok) throw new Error("Developer profile request failed (HTTP " + response.status + "). " + responseText.slice(0, 240));
+      profileRows = responseText ? JSON.parse(responseText) : [];
+    } finally {
+      clearTimeout(timeout);
+    }
+    const profile = Array.isArray(profileRows) ? profileRows[0] : null;
+    if (!profile) throw new Error("No developer profile exists for this account yet. Please contact DEVPAGES support so it can be created safely.");
+
     $("developer-display-name").value = profile.display_name || "";
     $("developer-bio").value = profile.bio || "";
     $("developer-website").value = profile.website_url || "";
@@ -556,7 +586,15 @@ async function loadDeveloperProfile(user) {
       });
     }
   } catch (error) {
-    if (note) { note.textContent = error.message || "Developer profile could not be loaded."; note.style.color = "#ff8b94"; }
+    const message = error?.name === "AbortError"
+      ? "Developer profile request timed out. Check your connection and tap Developer profile again."
+      : (error.message || "Developer profile could not be loaded.");
+    if (profileLink) {
+      profileLink.textContent = "Profile link unavailable";
+      profileLink.removeAttribute("href");
+    }
+    if (note) { note.textContent = message; note.style.color = "#ff8b94"; }
+    console.error("DEVPAGES developer profile load failed:", error);
   }
 }
 
