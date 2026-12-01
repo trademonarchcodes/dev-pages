@@ -2,7 +2,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const supabase=createClient("https://xkkczzhjffocfywjlukr.supabase.co","sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",{auth:{persistSession:true,autoRefreshToken:true}});
 const USD_NGN=1500;
 const money=(usd,currency)=>currency==="NGN"?"₦"+Math.round(usd*USD_NGN).toLocaleString("en-NG"):"$"+usd.toFixed(2).replace(/\.00$/,"");
-const priceText=(first,recurring,currency,period)=>money(first,currency)+" first year · "+money(recurring,currency)+"/"+period+" after year one";
+const priceText=(first,recurring,currency)=>money(first,currency)+" first year · "+money(recurring,currency)+" annual renewal after year one";
 const markup=(id)=>{
  const root=document.getElementById(id);if(!root)return;
  root.innerHTML=`
@@ -18,28 +18,50 @@ const markup=(id)=>{
 <div class="dc-muted">CHOOSE EXTENSIONS TO CHECK</div>
 <div class="dc-options">${["pages.dev","com","net","org","online","shop","io","com.ng"].map((t,i)=>'<label class="dc-option"><input type="checkbox" value="'+t+'" '+(i<6?'checked':'')+'> .'+t+'</label>').join("")}</div>
 <div class="dc-results" aria-live="polite"></div><div class="dc-selected" hidden></div><section class="dc-orders"><div class="dc-muted" style="margin:20px 0 8px">YOUR DOMAIN ORDERS</div><div class="dc-order-list" aria-live="polite"><small style="color:#91a9c4">Loading your orders…</small></div></section>
-<section class="dc-pricing"><div class="dc-pricing-head"><div><div class="dc-muted">CLEAR, UPFRONT PRICING</div><p>First-year price and what you pay afterwards.</p></div></div>
+<section class="dc-pricing"><div class="dc-pricing-head"><div><div class="dc-muted">CLEAR, UPFRONT PRICING</div><p>Live Hostinger catalogue price plus a fixed ₦5,000 DEVPAGES margin.</p></div></div>
 <div class="dc-price-list">
-<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.com</span><strong data-price="com"></strong></div><small data-renewal="com"></small></article>
-<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.net / .org</span><strong data-price="net"></strong></div><small data-renewal="net"></small></article>
-<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.online / .shop</span><strong data-price="online"></strong></div><small data-renewal="online"></small></article>
+<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.com</span><strong data-price="com">Loading live price…</strong></div><small data-renewal="com"></small></article>
+<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.net</span><strong data-price="net">Loading…</strong></div><small data-renewal="net"></small></article>
+<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.org</span><strong data-price="org">Loading…</strong></div><small data-renewal="org"></small></article>
+<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.online</span><strong data-price="online">Loading…</strong></div><small data-renewal="online"></small></article>
+<article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.shop</span><strong data-price="shop">Loading…</strong></div><small data-renewal="shop"></small></article>
 <article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">Other extensions</span><strong>Price on request</strong></div><small>.io, .com.ng and premium names are quoted individually before checkout.</small></article>
 <article class="dc-price dc-price-pages"><div class="dc-price-main"><span class="dc-price-name">.pages.dev · DEVPAGES hosting</span><strong data-price="pages"></strong></div><div class="dc-price-columns"><small data-renewal="pages"></small><small>Launch offer: setup is currently free through 15 January 2027. After the offer, a one-time setup fee applies.</small></div><details><summary>View billing details</summary><p>After the launch offer: one-time setup <b data-setup="pages"></b>, then <b data-cycle="pages"></b> every 30 days. This is hosting, not a registrar domain purchase. Your website remains hosted on a DEVPAGES subdomain.</p></details></article>
 </div></section>
-<div class="dc-note">Custom-domain prices show the first year and the monthly amount after the first year. Renewal billing begins after the initial 12-month registration period. .pages.dev is a separate hosting service billed every 30 days. Currency conversion is displayed at $1 = ₦1,500. Premium registry prices may vary. Selecting a name does not register it. Payment is required before a custom domain is submitted for registration.</div>
+<div class="dc-note">Custom-domain prices are refreshed from Hostinger when you open Domain Centre and show the first-year price plus annual renewal. DEVPAGES adds ₦5,000 to each Hostinger price. Renewal billing begins after the initial 12-month registration period. .pages.dev is a separate hosting service billed every 30 days. Currency conversion is displayed at $1 = ₦1,500. Premium registry prices may vary. Selecting a name does not register it. Payment is required before a custom domain is submitted for registration.</div>
 </div>`;
  let currency="USD";
  const form=root.querySelector("form"),nameInput=form.querySelector("input"),search=form.querySelector("button"),results=root.querySelector(".dc-results"),selected=root.querySelector(".dc-selected");
- const renderPrices=()=>{root.querySelectorAll("[data-currency]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.currency===currency)));
- const set=(key,first,recurring,period)=>{root.querySelector('[data-price="'+key+'"]').textContent=money(first,currency)+(key==="pages"?" setup":" / year");root.querySelector('[data-renewal="'+key+'"]').textContent=key==="pages"?"Then "+money(recurring,currency)+" every 30 days after the launch offer.":money(recurring,currency)+" per month after the first year.";};
- set("com",27,12,"month");set("net",25,12,"month");set("online",15,10,"month");
+ const livePrices={};
+ const renderPrices=()=>{
+ root.querySelectorAll("[data-currency]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.currency===currency)));
+ ["com","net","org","online","shop"].forEach(tld=>{
+ const p=livePrices[tld];
+ const price=root.querySelector('[data-price="'+tld+'"]');
+ const renewal=root.querySelector('[data-renewal="'+tld+'"]');
+ if(!p||!p.first_year_ngn){price.textContent="Live quote unavailable";renewal.textContent="Try again later or request a quote.";return;}
+ price.textContent=money(p.first_year_ngn/1500,currency)+" / year";
+ renewal.textContent="Annual renewal: "+money(p.renewal_year_ngn/1500,currency)+" · includes ₦5,000 DEVPAGES margin";
+ });
  root.querySelector('[data-price="pages"]').textContent="Free during launch offer";
- root.querySelector('[data-renewal="pages"]').textContent="Then "+money(5500/1500,"USD").replace("$","$")+" equivalent · "+(currency==="NGN"?"₦5,500":"$3.67")+" every 30 days after the offer";
+ root.querySelector('[data-renewal="pages"]').textContent="Then "+(currency==="NGN"?"₦5,500":"$3.67")+" every 30 days after the offer";
  root.querySelector('[data-setup="pages"]').textContent=currency==="NGN"?"₦16,000":money(16000/1500,"USD");
  root.querySelector('[data-cycle="pages"]').textContent=currency==="NGN"?"₦5,500":money(5500/1500,"USD");
  };
+ const refreshPrices=async()=>{
+ try{
+ const {data:{session}}=await supabase.auth.getSession();
+ if(!session)throw new Error("Sign in to view live registrar prices.");
+ const response=await fetch("/api/domains/pricing",{headers:{Authorization:"Bearer "+session.access_token}});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||"Could not refresh registrar prices.");
+ Object.assign(livePrices,data.prices||{});
+ }catch(error){["com","net","org","online","shop"].forEach(tld=>{const p=root.querySelector('[data-price="'+tld+'"]');if(p)p.textContent="Price unavailable";const n=root.querySelector('[data-renewal="'+tld+'"]');if(n)n.textContent=error.message;});}
+ renderPrices();
+ };
  root.querySelectorAll("[data-currency]").forEach(b=>b.addEventListener("click",()=>{currency=b.dataset.currency;renderPrices();}));
  renderPrices();
+ refreshPrices();
  const loadOrders=async()=>{const box=root.querySelector(".dc-order-list");try{const {data:{session}}=await supabase.auth.getSession();if(!session){box.textContent="Sign in to view your domain orders.";return;}const response=await fetch("/api/domain-orders/list",{headers:{Authorization:"Bearer "+session.access_token}});const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not load orders.");if(!data.orders.length){box.textContent="No custom domain orders yet.";return;}box.innerHTML=data.orders.map(o=>{const row=document.createElement("div");return '<div class="dc-result"><div><b>'+String(o.domain_name).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))+'</b><small>Order placed '+new Date(String(o.created_at||"").replace(" ","T")+"Z").toLocaleDateString()+' · DNS: '+String(o.dns_status||"not started").replace(/_/g," ")+'</small></div><span class="dc-status '+(o.registration_status==="registered"?"dc-yes":o.registration_status==="failed"?"dc-no":"dc-pending")+'">'+(o.registration_status==="registered"?"REGISTERED":["provider_processing","setup_submitted"].includes(o.registration_status)?"REGISTRAR PROCESSING":o.registration_status==="failed"?"NEEDS ATTENTION":o.status==="paid"?"PAYMENT CONFIRMED":"AWAITING PAYMENT")+'</span></div>';}).join("");}catch(err){box.textContent=err.message;}};
  loadOrders();
  form.addEventListener("submit",async e=>{e.preventDefault();const name=nameInput.value.trim().toLowerCase().replace(/\.(pages\.dev|com\.ng|com|net|org|online|shop|io)$/,"");const tlds=[...root.querySelectorAll(".dc-option input:checked")].map(x=>x.value);if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)||!tlds.length){results.innerHTML='<p class="dc-error">Enter a valid name and select at least one extension.</p>';return;}search.disabled=true;search.textContent="Checking…";results.textContent="Checking selected extensions…";selected.hidden=true;
