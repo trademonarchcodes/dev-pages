@@ -18,7 +18,7 @@ export async function onRequestPost({request,env}) {
     if(outcome==="converted") {
       projectHostname=String(body.project_hostname||"").trim().toLowerCase();
       if(!projectHostname)return json({error:"A successful project must include its DEVPAGES hosting hostname."},400);
-      const hosted=await env.DB.prepare("SELECT id FROM managed_domains WHERE user_id=? AND lower(hostname)=? AND status='active' AND deleted_at IS NULL LIMIT 1").bind(user.id,projectHostname).first();
+      const hosted=await env.DB.prepare("SELECT id FROM managed_domains WHERE lower(hostname)=? AND status='active' AND deleted_at IS NULL LIMIT 1").bind(projectHostname).first();
       if(!hosted)return json({error:"The converted client's website must be actively hosted on DEVPAGES before marking the lead converted."},400);
     }
     const reportId=crypto.randomUUID();
