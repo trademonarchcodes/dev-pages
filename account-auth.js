@@ -9,7 +9,7 @@ const supabase = createClient(
 const $ = (id) => document.getElementById(id);
 
 const dashboard = $("private-dashboard");
-const pageNames = { overview: "Overview", websites: "My websites", profile: "Developer profile", billing: "Billing & payments" };
+const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments" };
 function setDashboardPage(page, updateUrl = true) {
   if (!pageNames[page]) page = "overview";
   document.querySelectorAll("[data-dashboard-view]").forEach(view => {
