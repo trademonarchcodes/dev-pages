@@ -61,7 +61,7 @@ export async function onRequestPost({request,env}) {
    return json({success:true,added,duplicates});
   }
   if(b.action==="publish") {
-   const ids=(Array.isArray(b.ids)?b.ids:[]).slice(0,1000);
+   const ids=(Array.isArray(b.ids)?b.ids:(b.lead_id?[b.lead_id]:[])).slice(0,1000);
    if(!ids.length)return json({error:"Select at least one lead."},400);
    const results=await env.DB.batch(ids.map(id=>env.DB.prepare("UPDATE leads SET record_status='published',updated_at=CURRENT_TIMESTAMP WHERE id=? AND record_status='draft'").bind(String(id))));
    const count=results.reduce((n,x)=>n+Number(x.meta?.changes||0),0);
