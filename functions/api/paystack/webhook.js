@@ -1,4 +1,5 @@
 import { json, verifyPaystack, applyPayment, hmacHex, safeEqual, isPaystackKeyAllowed } from "../../_lib/billing.js";
+import { processDomainOrderReference } from "../../_lib/domain-orders.js";
 export async function onRequestPost({ request, env }) {
   if (!env.DB || !isPaystackKeyAllowed(env)) return json({ error: "Webhook payment key does not match the configured mode." }, 503);
   const raw = new Uint8Array(await request.arrayBuffer());
@@ -25,6 +26,10 @@ export async function onRequestPost({ request, env }) {
   try { event = JSON.parse(new TextDecoder().decode(raw)); } catch { return json({ error: "Invalid JSON." }, 400); }
   if (event.event !== "charge.success" || !event.data?.reference) return json({ received: true });
   try {
+    if (String(event.data.reference).startsWith("dpdom_")) {
+      await processDomainOrderReference(env,event.data.reference);
+      return json({ received: true });
+    }
     const payment = await env.DB.prepare("SELECT reference,user_id,domain_id,purpose,amount_kobo,status FROM domain_payments WHERE reference=?").bind(event.data.reference).first();
     if (!payment) return json({ received: true });
     const transaction = await verifyPaystack(payment.reference,env.PAYSTACK_SECRET_KEY);
