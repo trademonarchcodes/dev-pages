@@ -17,6 +17,19 @@ export async function onRequestPost({request,env}) {
   try {
     const body=await request.json();
     const existing=await env.DB.prepare("SELECT * FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+    if(body.action==="update_portfolio") {
+      if(!existing)return json({error:"Complete your partner agreement and application before adding a portfolio."},409);
+      const input=String(body.portfolio_hostname||"").trim();
+      if(input.length>300)return json({error:"Portfolio website must be 300 characters or fewer."},400);
+      let portfolioUrl;
+      try { portfolioUrl=new URL(input); } catch { return json({error:"Enter a complete portfolio URL starting with https:// or http://."},400); }
+      if(!["https:","http:"].includes(portfolioUrl.protocol)||!portfolioUrl.hostname||portfolioUrl.username||portfolioUrl.password)
+        return json({error:"Enter a valid public portfolio website URL."},400);
+      const portfolio=portfolioUrl.toString();
+      await env.DB.prepare("UPDATE partner_profiles SET portfolio_hostname=?,portfolio_verified_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(portfolio,user.id).run();
+      await logPartner(env,user,"portfolio_added",{portfolio},user.id,null,"partner");
+      return json({success:true,portfolio_hostname:portfolio,message:"Portfolio saved. Your Partner Developer lead access is now unlocked."});
+    }
     if(body.action==="sign_agreement") {
       const fullName=String(body.full_name||"").trim().replace(/\s+/g," ").slice(0,120);
       const phone=String(body.phone||"").trim().slice(0,40);
