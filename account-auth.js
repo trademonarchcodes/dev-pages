@@ -336,28 +336,57 @@ if (signout) {
 }
 
 if ($("account-name")) {
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) {
-    const invite = new URLSearchParams(location.search).get("partner_invite");
-    location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
-  } else {
-    const sessionResult = await supabase.auth.getSession();
-    const accessToken = sessionResult.data.session?.access_token;
-    if (accessToken) {
-      const partnerResponse = await fetch("/api/partner", { headers: { Authorization: "Bearer " + accessToken }, cache: "no-store" });
-      const partnerData = partnerResponse.ok ? await partnerResponse.json() : null;
-      const activePartner = partnerData?.profile?.status === "approved" && partnerData.profile.agreement_signed_at && (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
-      if (partnerData?.profile?.status === "approved") { location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html"); return; }
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) {
+      const invite = new URLSearchParams(location.search).get("partner_invite");
+      location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
+    } else {
+      // Render the signed-in account immediately. Optional partner and billing
+      // services must never hold the core dashboard hostage.
+      const user = data.user;
+      const dashboard = $("private-dashboard");
+      if (dashboard) dashboard.hidden = false;
+      const displayName = user.user_metadata?.full_name || user.email?.split("@")[0] || "there";
+      $("account-name").textContent = displayName;
+      $("account-email").textContent = user.email || "Email unavailable";
+      $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
+
+      const sessionResult = await supabase.auth.getSession();
+      const accessToken = sessionResult.data.session?.access_token;
+      if (accessToken) {
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 5000);
+          let partnerData = null;
+          try {
+            const partnerResponse = await fetch("/api/partner", {
+              headers: { Authorization: "Bearer " + accessToken },
+              cache: "no-store",
+              signal: controller.signal
+            });
+            if (partnerResponse.ok) partnerData = await partnerResponse.json();
+          } finally {
+            clearTimeout(timeout);
+          }
+          const activePartner = partnerData?.profile?.status === "approved" && partnerData.profile.agreement_signed_at && (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
+          if (partnerData?.profile?.status === "approved") {
+            location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html");
+            return;
+          }
+        } catch (partnerError) {
+          console.warn("Partner status check unavailable; continuing to account dashboard.", partnerError);
+        }
+      }
+
+      await loadDeveloperProfile(user);
+      await Promise.allSettled([loadBillingStatus(user), loadPaymentHistory(user)]);
     }
-    const dashboard = $("private-dashboard");
-    if (dashboard) dashboard.hidden = false;
-    const user = data.user;
-    const displayName = user.user_metadata?.full_name || user.email?.split("@")[0] || "there";
-    $("account-name").textContent = displayName;
-    $("account-email").textContent = user.email || "Email unavailable";
-    $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
-    await loadDeveloperProfile(data.user);
-    await Promise.all([loadBillingStatus(data.user), loadPaymentHistory(data.user)]);
+  } catch (accountError) {
+    console.error("DEVPAGES account initialisation failed:", accountError);
+    showMessage("Your account could not finish loading. Please sign out and sign in again. If this continues, contact DEVPAGES support.", "error");
+    const status = $("account-status");
+    if (status) status.textContent = "Account service temporarily unavailable";
   }
 }
 
