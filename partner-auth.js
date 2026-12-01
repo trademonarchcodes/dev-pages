@@ -34,7 +34,7 @@ if (signup) signup.addEventListener("submit", async event => {
     const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1"+(invite?"&partner_invite="+encodeURIComponent(invite):""), data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
     if (error) throw error;
     if (data.session) { show("DEVPAGES account created. Opening your application…"); location.replace("/partner-apply.html"+(invite?"?partner_invite="+encodeURIComponent(invite):"")); }
-    else { show("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again."); }
+    else { show("Your DEVPAGES account was created. Check your email and confirm your address, then return here to sign in and continue your Partner Developer application."); }
   } catch (error) { show(friendly(error), "error"); }
   finally { button.disabled = false; button.textContent = "Create Partner Account →"; }
 });
