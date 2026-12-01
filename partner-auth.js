@@ -1,7 +1,7 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm";
 const supabase = createClient("https://xkkczzhjffocfywjlukr.supabase.co", "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN", { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = id => document.getElementById(id);
-const message = $("auth-message");\nlet pendingConfirmationEmail = "";\nconst resendButton = $("resend-confirmation");
+const message = $("auth-message");
 function show(text, type = "success") { message.textContent = text; message.className = "auth-message show " + type; }
 function friendly(error) {
   const s = String(error?.message || "Something went wrong.");
@@ -29,7 +29,7 @@ if (signup) signup.addEventListener("submit", async event => {
     const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1", data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
     if (error) throw error;
     if (data.session) { show("Partner account created. Opening the agreement…"); location.replace("/partner-agreement.html"); }
-    else { pendingConfirmationEmail = email; signup.reset(); show("Registration started. Check your inbox and spam folder for the confirmation email. If it does not arrive, use the resend button below."); if (resendButton) resendButton.hidden = false; }
+    else { show("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again."); }
   } catch (error) { show(friendly(error), "error"); }
   finally { button.disabled = false; button.textContent = "Create Partner Account →"; }
 });
