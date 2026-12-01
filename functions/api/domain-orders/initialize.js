@@ -1,7 +1,6 @@
 import { json, getUser, isPaystackKeyAllowed } from "../../_lib/billing.js";
+import { fetchHostingerDomainPrice } from "../../_lib/hostinger-pricing.js";
 
-const RETAIL_USD = { com: 27, net: 25, org: 25, online: 15, shop: 15 };
-const USD_NGN = 1500;
 const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const clean = value => String(value || "").trim();
 
@@ -27,8 +26,7 @@ export async function onRequestPost({ request, env }) {
     const parts = domain.split(".");
     const tld = parts.slice(1).join(".");
     const name = parts[0];
-    const priceUsd = RETAIL_USD[tld];
-    if (!priceUsd || parts.length < 2 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) return json({ error: "This extension is not available for online checkout. Please request a quote." }, 400);
+    if (parts.length < 2 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) return json({ error: "Enter a valid domain name." }, 400);
     const contact = body.contact || {};
     const projectName = clean(body.project_name).toLowerCase();
     if (projectName) {
@@ -48,18 +46,11 @@ export async function onRequestPost({ request, env }) {
     const available = availRows.find(x => String(x.domain || "").toLowerCase() === domain || String(x.tld || "").toLowerCase() === tld);
     if (!available || !(available.is_available ?? available.available)) return json({ error: "This domain is no longer available. Please search again." }, 409);
 
-    const catalog = await hostinger("/api/billing/v1/catalog?category=DOMAIN&name=" + encodeURIComponent("." + tld.toUpperCase() + "*"), env.HOSTINGER_API_TOKEN);
-    const items = Array.isArray(catalog.data) ? catalog.data : Array.isArray(catalog.data.data) ? catalog.data.data : [];
-    const item = items.find(x => String(x.name || "").toUpperCase().includes("." + tld.toUpperCase()));
-    const priceItem = item?.prices?.find(x => String(x.period_unit || "").toLowerCase() === "year") || item?.prices?.[0];
-    const itemId = priceItem?.id;
-    if (!itemId || !priceItem) return json({ error: "The registrar has not returned a purchase price for this extension. Please contact support." }, 503);
-    const supplierCents = Number(priceItem.first_period_price ?? priceItem.price);
-    if (String(priceItem.currency || "USD").toUpperCase() !== "USD" || !Number.isFinite(supplierCents) || supplierCents > priceUsd * 100) {
-      return json({ error: "The registrar's current first-year cost is higher than the DEVPAGES retail price. This domain needs a fresh quote before checkout." }, 409);
-    }
+    const livePrice = await fetchHostingerDomainPrice(env, tld);
+    const amountKobo = livePrice.first_year_ngn * 100;
+    const itemId = livePrice.item_id;
+    if (!itemId || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) return json({ error: "The registrar's current price could not be confirmed. Please try again." }, 503);
 
-    const amountKobo = Math.round(priceUsd * USD_NGN * 100);
     const orderId = crypto.randomUUID();
     const reference = "dpdom_" + crypto.randomUUID().replace(/-/g, "");
     const details = {
@@ -69,7 +60,7 @@ export async function onRequestPost({ request, env }) {
       company: clean(contact.company)
     };
     await env.DB.prepare("INSERT INTO domain_orders(id,user_id,domain_name,registrar,registration_price_minor,markup_minor,currency,status,hostinger_item_id,customer_amount_kobo,paystack_reference,customer_details_json,registration_status,pages_project_name) VALUES(?,?,?,'hostinger',?,0,'USD','pending',?,?,?,?,'not_started',?)")
-      .bind(orderId,user.id,domain,Number(priceItem.price || priceItem.first_period_price || 0),itemId,amountKobo,reference,JSON.stringify(details),projectName || null).run();
+      .bind(orderId,user.id,domain,Math.round(livePrice.supplier_first_year_usd * 100),itemId,amountKobo,reference,JSON.stringify(details),projectName || null).run();
 
     const callback = new URL("/domain-order-return.html", new URL(request.url).origin);
     callback.searchParams.set("reference", reference);
@@ -82,7 +73,7 @@ export async function onRequestPost({ request, env }) {
       await env.DB.prepare("DELETE FROM domain_orders WHERE id=? AND user_id=? AND status='pending'").bind(orderId,user.id).run();
       throw new Error(payData.message || "Could not start checkout.");
     }
-    return json({ order_id: orderId, domain, amount_kobo: amountKobo, currency: "NGN", price_usd: priceUsd, authorization_url: payData.data.authorization_url, reference });
+    return json({ order_id: orderId, domain, amount_kobo: amountKobo, currency: "NGN", price_usd: livePrice.first_year, price_ngn: livePrice.first_year_ngn, supplier_price_usd: livePrice.supplier_first_year_usd, markup_ngn: 5000, authorization_url: payData.data.authorization_url, reference });
   } catch (error) {
     return json({ error: error.message || "Could not create domain order." }, 400);
   }
