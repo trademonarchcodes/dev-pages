@@ -3,6 +3,9 @@ const supabase = createClient("https://xkkczzhjffocfywjlukr.supabase.co", "sb_pu
 const $ = id => document.getElementById(id);
 async function routePartner(){const {data}=await supabase.auth.getSession();const session=data.session;if(!session){location.replace("/partner-login.html");return;}const invite=new URLSearchParams(location.search).get("partner_invite")||sessionStorage.getItem("devpages_partner_invite")||"";const response=await fetch("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""),{headers:{Authorization:"Bearer "+session.access_token},cache:"no-store"});const d=await response.json();if(response.ok&&d.profile?.status==="approved"&&d.profile.agreement_signed_at&&(["paid","waived"].includes(d.profile.fee_status)||Number(d.profile.admin_granted)===1))location.replace("/partner-dashboard.html");else location.replace("/partner-apply.html"+(invite?"?partner_invite="+encodeURIComponent(invite):""));}
 const message = $("auth-message");
+const inviteFromUrl = new URLSearchParams(location.search).get("partner_invite");
+const existingLogin = $("partner-existing-login");
+if (existingLogin && inviteFromUrl) existingLogin.href = "/partner-login.html?partner_invite=" + encodeURIComponent(inviteFromUrl);
 function show(text, type = "success") { message.textContent = text; message.className = "auth-message show " + type; }
 function friendly(error) {
   const s = String(error?.message || "Something went wrong.");
