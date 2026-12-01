@@ -7,7 +7,7 @@ const TLD_PRICES = {
   online: { first_year: 15, monthly_after_year: 10 },
   shop: { first_year: 15, monthly_after_year: 10 }
 };
-const ALLOWED_TLDS = new Set(["com","net","org","online","shop","io","com.ng","ng","co","dev","app","site","store"]);
+const ALLOWED_TLDS = new Set(["pages.dev","com","net","org","online","shop","io","com.ng","ng","co","dev","app","site","store"]);
 const validName = value => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
 
 export async function onRequestPost({ request, env }) {
