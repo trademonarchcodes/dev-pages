@@ -726,7 +726,13 @@ async function loadBillingStatus(user) {
           button.disabled = true; button.textContent = "Opening secure checkout…";
           try {
             const res = await fetch("/api/paystack/initialize", { method:"POST", headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"}, body:JSON.stringify({domain_id:domain.id,purpose}) });
-            const data = await res.json(); if (!res.ok || !data.authorization_url) throw new Error(data.error || "Checkout could not start.");
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || "Checkout could not start.");
+            if (data.internal_complete) {
+              showMessage(purpose === "setup" ? "Website setup completed successfully." : "Hosting renewed successfully.");
+              await loadBillingStatus(user);
+              return;
+            }
+            if (!data.authorization_url) throw new Error(data.error || "Checkout could not start.");
             location.assign(data.authorization_url);
           } catch(error) { showMessage(error.message,"error"); button.disabled=false; button.textContent=purpose==="setup"?"Pay ₦16,000 setup →":"Renew for ₦5,500 →"; }
         });
@@ -1047,7 +1053,14 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
     if(result.promo){showMessage("Your promotional domain " + result.domain.hostname + " has been created. Website publishing is the next step.");}
     else {
       const payment=await fetch("/api/paystack/initialize",{method:"POST",headers:{Authorization:"Bearer "+sessionData.session.access_token,"Content-Type":"application/json"},body:JSON.stringify({domain_id:result.domain.id,purpose:"setup"})});
-      const checkout=await payment.json(); if(!payment.ok||!checkout.authorization_url)throw new Error(checkout.error||"Could not start setup payment.");
+      const checkout=await payment.json(); if(!payment.ok)throw new Error(checkout.error||"Could not start setup payment.");
+      if(checkout.internal_complete){
+        showMessage("Website setup completed successfully.");
+        $("new-domain-name").value="";
+        await loadBillingStatus();
+        return;
+      }
+      if(!checkout.authorization_url)throw new Error(checkout.error||"Could not start setup payment.");
       location.assign(checkout.authorization_url); return;
     }
     $("new-domain-name").value="";
