@@ -33,7 +33,7 @@ export async function onRequestPost({request,env}) {
       return json({success:true,message:"Payment verified. Your application is awaiting DEVPAGES approval."});
     }
     if(body.action!=="apply")return json({error:"Unsupported action."},400);
-    if(existing&&["approved","pending"].includes(existing.status)&&["paid","waived","pending"].includes(existing.fee_status))return json({error:"Your partnership application already exists.",status:existing.status,fee_status:existing.fee_status},409);
+    if(existing&&["approved","pending"].includes(existing.status)&&["paid","waived"].includes(existing.fee_status))return json({error:"Your partnership application already exists.",status:existing.status,fee_status:existing.fee_status},409);
     if(body.terms_accepted!==true||body.terms_version!=="2026-12-01")return json({error:"Please accept the current Partner Developer Agreement."},400);
     const portfolio=String(body.portfolio_hostname||"").trim().toLowerCase();
     if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(portfolio))return json({error:"Enter your DEVPAGES portfolio hostname."},400);
