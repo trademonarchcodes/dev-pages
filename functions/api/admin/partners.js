@@ -38,7 +38,7 @@ export async function onRequestPost({request,env}) {
    await env.DB.prepare("INSERT INTO partner_invitations(id,token_hash,label,fee_waived,max_uses,expires_at,created_by) VALUES(?,?,?,?,?,?,?)")
     .bind(id,await sha256Hex(token),String(b.label||"Personal invitation").slice(0,100),b.fee_waived===false?0:1,max,b.expires_at||null,admin.id).run();
    await logPartner(env,admin,"invitation_created",{id,label:b.label||"",fee_waived:b.fee_waived!==false,max_uses:max},null,null,"admin");
-   return json({success:true,invite_url:new URL("/signup.html?partner_invite="+token,request.url).toString(),token});
+   return json({success:true,invite_url:new URL("/partner-apply.html?partner_invite="+token,request.url).toString(),token});
   }
   if(b.action==="grant_access") {
    const userId=String(b.user_id||"").trim(),email=String(b.email||"").trim().toLowerCase();

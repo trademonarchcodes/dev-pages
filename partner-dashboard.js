@@ -7,6 +7,12 @@ async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET"
 function msg(id,s,bad=false){const el=$(id);if(el){el.textContent=s;el.style.color=bad?"#ff9aaa":"#9bbcff";}}
 function statusView(p,eligible=false){
  const card=$("partner-status-card"),app=$("partner-application-card"),workspace=$("partner-workspace");
+ if(location.pathname==="/account.html"&&(!p||p.status!=="approved")){
+  app.hidden=false;card.hidden=true;workspace.hidden=true;
+  if(p?.application_submitted_at){app.innerHTML="<small>APPLICATION STATUS</small><h2>Application under review</h2><p>Your Partner Developer application has been submitted. Current status: "+esc(String(p.status||"pending").toUpperCase())+".</p>";}
+  else{app.innerHTML="<small>DEVPAGES PARTNER NETWORK</small><h2>Apply to become a Partner Developer</h2><p>Continue to the dedicated application page to sign the agreement, pay the one-time $10 fee or use a valid personal invitation, and submit your application.</p><a class='auth-submit' href='/partner-apply.html' style='display:inline-block;text-decoration:none'>Open Partner Application →</a>";}
+  return;
+ }
  if(!p||(p.status==="pending"&&p.fee_status==="unpaid")){
   app.hidden=false;card.hidden=true;workspace.hidden=true;
   const form=$("partner-application-form"),notice=$("partner-eligibility-notice");
@@ -23,10 +29,15 @@ function statusView(p,eligible=false){
 async function loadPartner(){
  await auth();
  const params=new URLSearchParams(location.search),invite=params.get("partner_invite")||sessionStorage.getItem("devpages_partner_invite")||"";
- if(invite){$("partner-invite-code").value=invite;sessionStorage.setItem("devpages_partner_invite",invite);}
+ if(invite){const inviteField=$("partner-invite-code");if(inviteField)inviteField.value=invite;sessionStorage.setItem("devpages_partner_invite",invite);}
  const cb=params.get("reference")||params.get("trxref");
  if(cb){try{const v=await api("/api/partner",{action:"verify",reference:cb});history.replaceState(null,"",location.pathname+"#partner");msg("partner-application-message",v.message);sessionStorage.removeItem("devpages_partner_invite");}catch(e){msg("partner-application-message",e.message,true);}}
- const d=await api("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""));statusView(d.profile,d.eligible);
+ const d=await api("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""));
+ if(location.pathname==="/partner-dashboard.html"){
+  if(!d.profile||d.profile.status!=="approved"){location.replace(d.profile&&["suspended","banned","rejected"].includes(d.profile.status)?"/account.html":"/partner-apply.html");return;}
+  if(!d.profile.agreement_signed_at||(!["paid","waived"].includes(d.profile.fee_status)&&Number(d.profile.admin_granted)!==1)){location.replace("/partner-apply.html");return;}
+ }
+ statusView(d.profile,d.eligible);
 }
 $("partner-portfolio-form")?.addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,button=form.querySelector("button[type=submit]");button.disabled=true;button.textContent="Saving…";
@@ -78,6 +89,7 @@ function openReport(lead){
  });
 }
 let tokenUserId="";
-async function init(){try{const s=await auth();tokenUserId=s.user.id;await loadPartner();}catch(e){msg("partner-application-message",e.message,true);}}
+async function init(){try{const s=await auth();tokenUserId=s.user.id;await loadPartner();}catch(e){if(location.pathname==="/partner-dashboard.html")location.replace("/partner-login.html");else msg("partner-application-message",e.message,true);}}
 $("partner-refresh")?.addEventListener("click",()=>loadLeads().catch(e=>msg("partner-application-message",e.message,true)));
 if($("partner-programme-view"))init();
+$("partner-signout")?.addEventListener("click",async()=>{await supabase.auth.signOut();location.replace("/partner-login.html");});

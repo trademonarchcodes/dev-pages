@@ -1,7 +1,11 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm";
 const supabase = createClient("https://xkkczzhjffocfywjlukr.supabase.co", "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN", { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = id => document.getElementById(id);
+async function routePartner(){const {data}=await supabase.auth.getSession();const session=data.session;if(!session){location.replace("/partner-login.html");return;}const invite=new URLSearchParams(location.search).get("partner_invite")||sessionStorage.getItem("devpages_partner_invite")||"";const response=await fetch("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""),{headers:{Authorization:"Bearer "+session.access_token},cache:"no-store"});const d=await response.json();if(response.ok&&d.profile?.status==="approved"&&d.profile.agreement_signed_at&&(["paid","waived"].includes(d.profile.fee_status)||Number(d.profile.admin_granted)===1))location.replace("/partner-dashboard.html");else location.replace("/partner-apply.html"+(invite?"?partner_invite="+encodeURIComponent(invite):""));}
 const message = $("auth-message");
+const inviteFromUrl = new URLSearchParams(location.search).get("partner_invite");
+const existingLogin = $("partner-existing-login");
+if (existingLogin && inviteFromUrl) existingLogin.href = "/partner-login.html?partner_invite=" + encodeURIComponent(inviteFromUrl);
 function show(text, type = "success") { message.textContent = text; message.className = "auth-message show " + type; }
 function friendly(error) {
   const s = String(error?.message || "Something went wrong.");
@@ -26,9 +30,10 @@ if (signup) signup.addEventListener("submit", async event => {
   const button = signup.querySelector('button[type="submit"]');
   button.disabled = true; button.textContent = "Creating partner account…";
   try {
-    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1", data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
+    const invite=new URLSearchParams(location.search).get("partner_invite")||"";
+    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1"+(invite?"&partner_invite="+encodeURIComponent(invite):""), data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
     if (error) throw error;
-    if (data.session) { show("Partner account created. Opening the agreement…"); location.replace("/partner-agreement.html"); }
+    if (data.session) { show("DEVPAGES account created. Opening your application…"); location.replace("/partner-apply.html"+(invite?"?partner_invite="+encodeURIComponent(invite):"")); }
     else { show("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again."); }
   } catch (error) { show(friendly(error), "error"); }
   finally { button.disabled = false; button.textContent = "Create Partner Account →"; }
@@ -37,7 +42,7 @@ const login = $("partner-login-form");
 if (login) {
   if (new URLSearchParams(location.search).has("verified")) show("Email confirmed. Sign in to continue.");
   const { data } = await supabase.auth.getSession();
-  if (data.session) location.replace("/partner-agreement.html");
+  if (data.session) routePartner().catch(()=>location.replace("/partner-apply.html"));
   login.addEventListener("submit", async event => {
     event.preventDefault();
     const button = login.querySelector('button[type="submit"]');
@@ -45,7 +50,7 @@ if (login) {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: $("email").value.trim().toLowerCase(), password: $("password").value });
       if (error) throw error;
-      location.replace("/partner-agreement.html");
+      await routePartner();
     } catch (error) { show(friendly(error), "error"); }
     finally { button.disabled = false; button.textContent = "Partner Sign In →"; }
   });
