@@ -7,7 +7,7 @@ export async function onRequestGet({request,env}) {
   if(!admin)return json({error:"Administrator access required."},403);
   if(!env.DB)return json({error:"Admin data store is unavailable."},503);
   try {
-    const [customers,websites,payments,revenue,active,suspended,expiring,pending,devcloud,usage,recent,activity,websiteRows]=await Promise.all([
+    const [customers,websites,payments,revenue,active,suspended,expiring,pending,devcloud,usage,recent,activity,websiteRows,domainOrders]=await Promise.all([
       env.DB.prepare("SELECT COUNT(DISTINCT user_id) AS total FROM managed_domains WHERE deleted_at IS NULL").first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM managed_domains WHERE deleted_at IS NULL").first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM domain_payments WHERE status='success'").first(),
@@ -20,7 +20,8 @@ export async function onRequestGet({request,env}) {
       env.DB.prepare("SELECT cloudflare_account_id,COUNT(*) AS used FROM managed_domains WHERE cloudflare_account_id IS NOT NULL AND deleted_at IS NULL GROUP BY cloudflare_account_id").all(),
       env.DB.prepare("SELECT p.reference,p.user_id,p.domain_id,p.purpose,p.amount_kobo,p.currency,p.status,p.paid_at,p.created_at,d.hostname FROM domain_payments p LEFT JOIN managed_domains d ON d.id=p.domain_id ORDER BY p.created_at DESC LIMIT 200").all(),
       env.DB.prepare("SELECT admin_email,action,details_json,created_at FROM admin_activity ORDER BY created_at DESC LIMIT 50").all(),
-      env.DB.prepare("SELECT id,user_id,project_name,hostname,status,cloudflare_account_id,expires_at,created_at,activated_at,deleted_at FROM managed_domains ORDER BY created_at DESC LIMIT 500").all()
+      env.DB.prepare("SELECT id,user_id,project_name,hostname,status,cloudflare_account_id,expires_at,created_at,activated_at,deleted_at FROM managed_domains ORDER BY created_at DESC LIMIT 500").all(),
+      env.DB.prepare("SELECT id,user_id,domain_name,status,registration_status,dns_status,customer_amount_kobo,currency,paystack_reference,created_at,paid_at,registrar_order_id FROM domain_orders ORDER BY created_at DESC LIMIT 200").all()
     ]);
     let settlements=[];
     if(env.PAYSTACK_SECRET_KEY) {
@@ -47,7 +48,7 @@ export async function onRequestGet({request,env}) {
         expiring_soon:expiring?.total||0,pending_payments:pending?.total||0
       },
       devcloud:devcloudWithCapacity,payments:recent.results||[],
-      websites:websiteRows.results||[],settlements,activity:activity.results||[]
+      websites:websiteRows.results||[],domain_orders:domainOrders.results||[],settlements,activity:activity.results||[]
     });
   } catch(error) {
     return json({error:"Could not load administrator overview."},500);
