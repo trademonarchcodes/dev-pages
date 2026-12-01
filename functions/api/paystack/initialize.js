@@ -1,10 +1,12 @@
-import { json, getUser, isPromoUser, SETUP_AMOUNT, RENEWAL_AMOUNT, isPaystackKeyAllowed } from "../../_lib/billing.js";
+import { json, getUser, isPromoUser, SETUP_AMOUNT, RENEWAL_AMOUNT, isPaystackKeyAllowed, isInternalBillingUser, applyPayment } from "../../_lib/billing.js";
 export async function onRequestPost({ request, env }) {
   if (request.headers.get("Origin") !== new URL(request.url).origin) return json({ error: "Request origin rejected." }, 403);
-  if (!env.DB || !isPaystackKeyAllowed(env)) return json({ error: "Paystack is in safe test mode. Set a valid Paystack test secret key before testing payments." }, 503);
+  if (!env.DB) return json({ error: "Billing service is temporarily unavailable." }, 503);
   try {
     const user = await getUser(request, env);
     if (!user?.id || !user.email) return json({ error: "Please sign in again." }, 401);
+    const internalAccount = isInternalBillingUser(user);
+    if (!internalAccount && !isPaystackKeyAllowed(env)) return json({ error: "Paystack is temporarily unavailable. Please try again later." }, 503);
     const body = await request.json();
     const domainId = String(body.domain_id || "");
     const purpose = body.purpose === "renewal" ? "renewal" : "setup";
@@ -18,7 +20,18 @@ export async function onRequestPost({ request, env }) {
     if (purpose === "renewal" && domain.status !== "suspended") return json({ error: "Renewal becomes available after the 30-day hosting period expires." }, 409);
     const amount = purpose === "setup" ? SETUP_AMOUNT : RENEWAL_AMOUNT;
     const reference = "dp_" + crypto.randomUUID().replace(/-/g, "");
-    await env.DB.prepare("INSERT INTO domain_payments(reference,user_id,domain_id,purpose,amount_kobo,currency,status) VALUES(?,?,?,?,?,'NGN','pending')").bind(reference,user.id,domainId,purpose,amount).run();
+    await env.DB.prepare("INSERT INTO domain_payments(reference,user_id,domain_id,purpose,amount_kobo,currency,status,payment_origin) VALUES(?,?,?,?,?,'NGN','pending',?)").bind(reference,user.id,domainId,purpose,amount,internalAccount ? "internal" : "paystack").run();
+    if (internalAccount) {
+      try {
+        const payment = { reference, user_id: user.id, domain_id: domainId, purpose, amount_kobo: amount, currency: "NGN", status: "pending" };
+        const transaction = { status: "success", reference, amount, currency: "NGN" };
+        const result = await applyPayment(env, payment, transaction);
+        return json({ success: true, internal_complete: true, reference, amount_kobo: amount, currency: "NGN", result });
+      } catch (error) {
+        await env.DB.prepare("UPDATE domain_payments SET status='failed' WHERE reference=? AND status='pending'").bind(reference).run();
+        throw error;
+      }
+    }
     const callback = new URL("/payment-return.html", new URL(request.url).origin);
     callback.searchParams.set("reference", reference);
     const pay = await fetch("https://api.paystack.co/transaction/initialize", {
