@@ -30,6 +30,11 @@ export async function onRequestPost({ request, env }) {
     const priceUsd = RETAIL_USD[tld];
     if (!priceUsd || parts.length < 2 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) return json({ error: "This extension is not available for online checkout. Please request a quote." }, 400);
     const contact = body.contact || {};
+    const projectName = clean(body.project_name).toLowerCase();
+    if (projectName) {
+      const ownedProject = await env.DB.prepare("SELECT project_name FROM managed_domains WHERE project_name=? AND user_id=? AND status IN ('active','provisioning') AND deleted_at IS NULL").bind(projectName,user.id).first();
+      if (!ownedProject) return json({ error: "Choose a DEVPAGES website project belonging to your account, or leave this field blank." }, 400);
+    }
     const required = ["first_name","last_name","email","phone","address","city","state","zip","country"];
     for (const field of required) if (!clean(contact[field])) return json({ error: "Please complete all domain contact fields." }, 400);
     if (!validEmail(clean(contact.email)) || !/^[A-Z]{2}$/i.test(clean(contact.country))) return json({ error: "Enter a valid email and a two-letter country code." }, 400);
@@ -58,8 +63,8 @@ export async function onRequestPost({ request, env }) {
       zip: clean(contact.zip), country: clean(contact.country).toUpperCase(), entity_type: contact.entity_type === "organization" ? "organization" : "individual",
       company: clean(contact.company)
     };
-    await env.DB.prepare("INSERT INTO domain_orders(id,user_id,domain_name,registrar,registration_price_minor,markup_minor,currency,status,hostinger_item_id,customer_amount_kobo,paystack_reference,customer_details_json,registration_status) VALUES(?,?,?,'hostinger',?,0,'USD','pending',?,?,?,?,'not_started')")
-      .bind(orderId,user.id,domain,Number(priceItem.price || priceItem.first_period_price || 0),itemId,amountKobo,reference,JSON.stringify(details)).run();
+    await env.DB.prepare("INSERT INTO domain_orders(id,user_id,domain_name,registrar,registration_price_minor,markup_minor,currency,status,hostinger_item_id,customer_amount_kobo,paystack_reference,customer_details_json,registration_status,pages_project_name) VALUES(?,?,?,'hostinger',?,0,'USD','pending',?,?,?,?,'not_started',?)")
+      .bind(orderId,user.id,domain,Number(priceItem.price || priceItem.first_period_price || 0),itemId,amountKobo,reference,JSON.stringify(details),projectName || null).run();
 
     const callback = new URL("/domain-order-return.html", new URL(request.url).origin);
     callback.searchParams.set("reference", reference);
