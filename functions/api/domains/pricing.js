@@ -4,7 +4,8 @@ import { fetchHostingerDomainPrice } from "../../_lib/hostinger-pricing.js";
 const TLDS = ["com","net","org","online","shop","io","com.ng","ng","co","dev","app","site","store"];
 
 export async function onRequestGet({ request, env }) {
-  if (request.headers.get("Origin") !== new URL(request.url).origin) return json({ error: "Request origin rejected." }, 403);
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== new URL(request.url).origin) return json({ error: "Request origin rejected." }, 403);
   try {
     const user = await getUser(request, env);
     if (!user?.id) return json({ error: "Please sign in." }, 401);
