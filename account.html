@@ -7,6 +7,7 @@
 <nav class="workspace-nav" aria-label="Main navigation">
 <button type="button" class="workspace-nav-item is-active" data-dashboard-page="overview"><span>⌂</span><b>Overview</b></button>
 <button type="button" class="workspace-nav-item" data-dashboard-page="websites"><span>▣</span><b>My websites</b></button>
+<button type="button" class="workspace-nav-item" data-dashboard-page="domains"><span>⌕</span><b>Domain Centre</b></button>
 <button type="button" class="workspace-nav-item" data-dashboard-page="profile"><span>◉</span><b>Developer profile</b></button>
 <button type="button" class="workspace-nav-item" data-dashboard-page="billing"><span>↗</span><b>Billing & payments</b></button>
 </nav>
@@ -27,6 +28,7 @@
 <section class="dash-card" id="domains-section" hidden style="margin-top:12px"><small>DOMAINS & BILLING</small><h2>Your domains</h2><p>Each domain has its own 30-day subscription countdown. Renew each domain separately.</p><div id="member-cloud-switcher" style="display:flex;align-items:center;justify-content:flex-end;margin:14px 0"><details id="member-cloud-menu" style="position:relative"><summary aria-label="Filter websites by DevCloud" title="Filter websites" style="list-style:none;cursor:pointer;padding:10px 15px;border:1px solid #365078;border-radius:11px;background:#14243b;color:#eaf2ff;font:600 13px 'Space Grotesk',sans-serif">All DevClouds <span style="margin-left:8px;color:#8fbaff">⌄</span></summary><div id="member-cloud-options" style="position:absolute;right:0;top:46px;z-index:20;min-width:210px;padding:7px;border:1px solid #365078;border-radius:13px;background:#101d30;box-shadow:0 14px 36px #0009;display:grid;gap:4px"></div></details></div><div id="billing-summary" class="dash-status">Loading billing details…</div><form id="domain-create-form" style="display:flex;gap:10px;flex-wrap:wrap;margin:18px 0"><input id="new-domain-name" type="text" maxlength="50" placeholder="mybrand or mybrand.pages.dev" required style="flex:1;min-width:180px;padding:14px;border-radius:10px;border:1px solid #26334a;background:#0b1220;color:white"><button class="auth-submit" type="submit">Add a domain →</button></form><p class="field-hint">Enter your preferred website name or full .pages.dev address. We'll check its availability before checkout.</p><div id="domain-suggestions" hidden aria-live="polite" style="display:grid;gap:4px;margin:8px 0 14px"></div><div id="domain-list" style="display:grid;gap:12px;margin-top:16px"></div></section>
 <div class="dash-card workspace-empty-state" id="websites-empty-state"><span>▣</span><h2>Your hosting space</h2><p>Your website projects will appear here when managed hosting is connected.</p></div>
 </section>
+<section class="dashboard-view" data-dashboard-view="domains" id="member-domain-centre"><div class="workspace-page-heading"><div><div class="auth-kicker">FIND YOUR ADDRESS</div><h1>Domain Centre<span>.</span></h1><p>Search available domain names, compare extensions and see transparent pricing.</p></div></div><div id="domain-centre-member"></div></section>
 <section class="dashboard-view" data-dashboard-view="profile">
 <div class="workspace-page-heading"><div><div class="auth-kicker">YOUR DEVELOPER IDENTITY</div><h1>Developer profile<span>.</span></h1><p>Choose how clients and visitors recognise your work across websites you publish.</p></div></div>
 <section class="dash-card developer-profile-editor" id="developer-profile-settings">
@@ -60,4 +62,4 @@
     <div class="billing-history-heading"><div><small>TRANSACTION RECORDS</small><h2>Payment history</h2><p>Your recent setup and renewal payments.</p></div><span class="billing-secure-label"><i></i> Secure records</span></div>
     <div id="payment-history" class="payment-history-list" aria-live="polite"><div class="billing-state"><span class="billing-loader"></span><strong>Loading your transactions</strong><p>Retrieving your payment history securely.</p></div></div>
   </section>
-</section></div></div></main><script type="module" src="/account-auth.js?v=billing-20261127"></script></body></html>
+</section></div></div></main><script type="module" src="/account-auth.js?v=billing-20261127"></script><script type="module" src="/domain-centre.js?v=1"></script></body></html>
