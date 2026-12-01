@@ -34,7 +34,7 @@ export async function onRequestGet({ request, env }) {
       return { account_id: accountId, label: account?.label || "Hosting account", status: account?.status || "unknown",
         websites: (result.results || []).filter(d => d.cloudflare_account_id === accountId).length };
     });
-    const hostingConnected = hostingAccounts.some(a => a.status === "active") || Boolean(env.CF_API_TOKEN && hostingAccounts.length === 0);
+    const hostingConnected = Boolean(env.CF_API_TOKEN) || hostingAccounts.some(a => String(a.status || "").trim().toLowerCase() === "active");
     const domains = (result.results || []).map((domain) => {
       const expiry = domain.expires_at ? new Date(domain.expires_at).getTime() : null;
       const remaining = expiry ? Math.max(0, Math.ceil((expiry - now) / 86400000)) : null;
