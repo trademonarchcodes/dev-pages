@@ -27,7 +27,8 @@ if (signup) signup.addEventListener("submit", async event => {
   const button = signup.querySelector('button[type="submit"]');
   button.disabled = true; button.textContent = "Creating partner account…";
   try {
-    const invite=new URLSearchParams(location.search).get("partner_invite")||"";\n    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1"+(invite?"&partner_invite="+encodeURIComponent(invite):""), data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
+    const invite=new URLSearchParams(location.search).get("partner_invite")||"";
+    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1"+(invite?"&partner_invite="+encodeURIComponent(invite):""), data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
     if (error) throw error;
     if (data.session) { show("DEVPAGES account created. Opening your application…"); location.replace("/partner-apply.html"+(invite?"?partner_invite="+encodeURIComponent(invite):"")); }
     else { show("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again."); }
@@ -38,7 +39,7 @@ const login = $("partner-login-form");
 if (login) {
   if (new URLSearchParams(location.search).has("verified")) show("Email confirmed. Sign in to continue.");
   const { data } = await supabase.auth.getSession();
-  if (data.session) location.replace("/partner-agreement.html");
+  if (data.session) routePartner().catch(()=>location.replace("/partner-apply.html"));
   login.addEventListener("submit", async event => {
     event.preventDefault();
     const button = login.querySelector('button[type="submit"]');
@@ -46,7 +47,7 @@ if (login) {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: $("email").value.trim().toLowerCase(), password: $("password").value });
       if (error) throw error;
-      location.replace("/partner-agreement.html");
+      await routePartner();
     } catch (error) { show(friendly(error), "error"); }
     finally { button.disabled = false; button.textContent = "Partner Sign In →"; }
   });
