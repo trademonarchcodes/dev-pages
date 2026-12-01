@@ -76,6 +76,8 @@ export async function processDomainOrderPayment(env, order, transaction) {
     });
     const whoisId = whois.data.id;
     if (!whoisId) throw new Error("Registrar did not create the domain contact profile. Registration has not been attempted.");
+    details.whois_id = whoisId;
+    await env.DB.prepare("UPDATE domain_orders SET customer_details_json=? WHERE id=?").bind(JSON.stringify(details),current.id).run();
     const purchase = await hostinger("/api/domains/v1/portfolio", env.HOSTINGER_API_TOKEN, {
       method: "POST",
       body: JSON.stringify({
