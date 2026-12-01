@@ -10,7 +10,7 @@ export async function requirePartner(request, env) {
   const auth = await partnerUser(request, env);
   if (auth.error) return auth;
   const profile = await env.DB.prepare("SELECT * FROM partner_profiles WHERE user_id=?").bind(auth.user.id).first();
-  if (!profile || profile.status !== "approved" || !["paid","waived"].includes(profile.fee_status)) {
+  if (!profile || profile.status !== "approved" || (!["paid","waived"].includes(profile.fee_status) && Number(profile.admin_granted)!==1)) {
     return { user: auth.user, profile, error: json({error:"An approved, active Partner Developer account is required.",partner_status:profile?.status||"not_applied"},403) };
   }
   return { user: auth.user, profile };
