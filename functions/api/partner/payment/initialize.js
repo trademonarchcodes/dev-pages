@@ -19,7 +19,7 @@ export async function onRequestPost({request,env}) {
     if (profile.status==="approved") return json({error:"Your Partner Developer account is already approved."},409);
     if (profile.fee_status==="paid" || profile.fee_status==="waived") return json({error:"Your application fee is already covered. Submit your application instead."},409);
     const reference="dp_partner_"+crypto.randomUUID().replace(/-/g,"");
-    await env.DB.prepare("INSERT INTO partner_payments(reference,user_id,amount_kobo,currency,status) VALUES(?,?,?,'NGN','pending')").bind(reference,user.id,AMOUNT_KOBO).run();
+    await env.DB.prepare("INSERT INTO partner_payments(reference,user_id,amount_minor,currency,status,provider) VALUES(?,?,?,'NGN','pending','paystack')").bind(reference,user.id,AMOUNT_KOBO).run();
     await env.DB.prepare("UPDATE partner_profiles SET fee_status='pending',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
     const callback=new URL("/partner-apply.html",new URL(request.url).origin);
     callback.searchParams.set("reference",reference);
