@@ -23,10 +23,15 @@ function statusView(p,eligible=false){
 async function loadPartner(){
  await auth();
  const params=new URLSearchParams(location.search),invite=params.get("partner_invite")||sessionStorage.getItem("devpages_partner_invite")||"";
- if(invite){$("partner-invite-code").value=invite;sessionStorage.setItem("devpages_partner_invite",invite);}
+ if(invite){const inviteField=$("partner-invite-code");if(inviteField)inviteField.value=invite;sessionStorage.setItem("devpages_partner_invite",invite);}
  const cb=params.get("reference")||params.get("trxref");
  if(cb){try{const v=await api("/api/partner",{action:"verify",reference:cb});history.replaceState(null,"",location.pathname+"#partner");msg("partner-application-message",v.message);sessionStorage.removeItem("devpages_partner_invite");}catch(e){msg("partner-application-message",e.message,true);}}
- const d=await api("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""));\n if(location.pathname==="/partner-dashboard.html"){\n  if(!d.profile||d.profile.status!=="approved"){location.replace(d.profile&&["suspended","banned","rejected"].includes(d.profile.status)?"/account.html":"/partner-apply.html");return;}\n  if(!d.profile.agreement_signed_at||(!["paid","waived"].includes(d.profile.fee_status)&&Number(d.profile.admin_granted)!==1)){location.replace("/partner-apply.html");return;}\n }\n statusView(d.profile,d.eligible);
+ const d=await api("/api/partner"+(invite?"?invite="+encodeURIComponent(invite):""));
+ if(location.pathname==="/partner-dashboard.html"){
+  if(!d.profile||d.profile.status!=="approved"){location.replace(d.profile&&["suspended","banned","rejected"].includes(d.profile.status)?"/account.html":"/partner-apply.html");return;}
+  if(!d.profile.agreement_signed_at||(!["paid","waived"].includes(d.profile.fee_status)&&Number(d.profile.admin_granted)!==1)){location.replace("/partner-apply.html");return;}
+ }
+ statusView(d.profile,d.eligible);
 }
 $("partner-portfolio-form")?.addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,button=form.querySelector("button[type=submit]");button.disabled=true;button.textContent="Saving…";
@@ -80,4 +85,5 @@ function openReport(lead){
 let tokenUserId="";
 async function init(){try{const s=await auth();tokenUserId=s.user.id;await loadPartner();}catch(e){if(location.pathname==="/partner-dashboard.html")location.replace("/partner-login.html");else msg("partner-application-message",e.message,true);}}
 $("partner-refresh")?.addEventListener("click",()=>loadLeads().catch(e=>msg("partner-application-message",e.message,true)));
-if($("partner-programme-view"))init();\n$("partner-signout")?.addEventListener("click",async()=>{await supabase.auth.signOut();location.replace("/partner-login.html");});
+if($("partner-programme-view"))init();
+$("partner-signout")?.addEventListener("click",async()=>{await supabase.auth.signOut();location.replace("/partner-login.html");});
