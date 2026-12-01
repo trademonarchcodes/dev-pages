@@ -60,7 +60,7 @@ function renderInvitations(items){
 async function copyInviteLink(){
  const field=$("partner-invite-url"),button=$("partner-invite-copy");if(!field||!button)return;
  try{
-  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(field.value);
+  if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(field.value);}catch{field.focus();field.select();if(!document.execCommand("copy"))throw new Error("Copy is not supported on this browser. Select and copy the link manually.");}}
   else{field.focus();field.select();if(!document.execCommand("copy"))throw new Error("Copy is not supported on this browser. Select and copy the link manually.");}
   button.textContent="✓ Copied";message("partner-invite-copy-status","Invitation link copied. You can now share it with your invitee.");
  }catch(err){message("partner-invite-copy-status",err.message,true);}
