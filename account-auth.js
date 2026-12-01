@@ -336,28 +336,74 @@ if (signout) {
 }
 
 if ($("account-name")) {
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) {
-    const invite = new URLSearchParams(location.search).get("partner_invite");
-    location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
-  } else {
-    const sessionResult = await supabase.auth.getSession();
-    const accessToken = sessionResult.data.session?.access_token;
-    if (accessToken) {
-      const partnerResponse = await fetch("/api/partner", { headers: { Authorization: "Bearer " + accessToken }, cache: "no-store" });
-      const partnerData = partnerResponse.ok ? await partnerResponse.json() : null;
-      const activePartner = partnerData?.profile?.status === "approved" && partnerData.profile.agreement_signed_at && (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
-      if (partnerData?.profile?.status === "approved") { location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html"); return; }
+  const invite = new URLSearchParams(location.search).get("partner_invite");
+  const redirectToSignup = () => location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
+  const withTimeout = (promise, ms, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out. Please check your connection and try again.")), ms))
+  ]);
+
+  try {
+    // Read the persisted session first, then verify it with Supabase. Never let
+    // an optional partner lookup delay the account identity or dashboard UI.
+    const sessionResult = await withTimeout(supabase.auth.getSession(), 8000, "Session check");
+    if (sessionResult.error) throw sessionResult.error;
+    const session = sessionResult.data?.session;
+    if (!session?.access_token) {
+      redirectToSignup();
+    } else {
+      const userResult = await withTimeout(
+        supabase.auth.getUser(session.access_token),
+        10000,
+        "Account verification"
+      );
+      if (userResult.error || !userResult.data?.user) {
+        if (userResult.error?.status === 401 || /invalid.*token|jwt/i.test(userResult.error?.message || "")) {
+          redirectToSignup();
+        } else {
+          throw userResult.error || new Error("Your account could not be verified.");
+        }
+      } else {
+        const user = userResult.data.user;
+        const dashboard = $("private-dashboard");
+        if (dashboard) dashboard.hidden = false;
+        $("account-name").textContent = user.user_metadata?.full_name || user.email?.split("@")[0] || "there";
+        $("account-email").textContent = user.email || "Email unavailable";
+        $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
+
+        // Partner routing is secondary: timeout/failure must never freeze the
+        // main account workspace.
+        try {
+          const partnerResponse = await withTimeout(fetch("/api/partner", {
+            headers: { Authorization: "Bearer " + session.access_token },
+            cache: "no-store"
+          }), 5000, "Partner status check");
+          if (partnerResponse.ok) {
+            const partnerData = await partnerResponse.json();
+            const activePartner = partnerData?.profile?.status === "approved" &&
+              partnerData.profile.agreement_signed_at &&
+              (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
+            if (partnerData?.profile?.status === "approved") {
+              location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html");
+              return;
+            }
+          }
+        } catch (partnerError) {
+          console.warn("DEVPAGES partner status check skipped:", partnerError);
+        }
+
+        // Independent panels should still load if one service is temporarily down.
+        await Promise.allSettled([
+          loadDeveloperProfile(user),
+          loadBillingStatus(user),
+          loadPaymentHistory(user)
+        ]);
+      }
     }
-    const dashboard = $("private-dashboard");
-    if (dashboard) dashboard.hidden = false;
-    const user = data.user;
-    const displayName = user.user_metadata?.full_name || user.email?.split("@")[0] || "there";
-    $("account-name").textContent = displayName;
-    $("account-email").textContent = user.email || "Email unavailable";
-    $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
-    await loadDeveloperProfile(data.user);
-    await Promise.all([loadBillingStatus(data.user), loadPaymentHistory(data.user)]);
+  } catch (error) {
+    console.error("DEVPAGES account initialisation failed:", error);
+    $("account-status").textContent = "Account connection needs attention";
+    showMessage(friendlyError(error), "error");
   }
 }
 
