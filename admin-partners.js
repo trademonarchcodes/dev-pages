@@ -8,6 +8,7 @@ function message(id,s,bad=false){const e=$(id);if(e){e.textContent=s;e.style.col
 async function load(){
  await auth();const [leadData,partnerData]=await Promise.all([api("/api/admin/leads"),api("/api/admin/partners")]);cache=leadData;
  const partners=partnerData.partners||[];
+ renderInvitations(partnerData.invitations||[]);
  $("admin-partner-notifications").innerHTML=(partnerData.notifications||[]).map(n=>"<p>"+esc(n.event_type.replace(/_/g," "))+" · "+esc(n.created_at)+" · "+esc(n.payload_json)+"</p>").join("")||"<p>No new partner events.</p>";
  $("admin-partners-list").innerHTML=partners.map(p=>'<article class="admin-site-card"><div class="admin-site-card-top"><strong>'+esc(p.email||p.user_id)+'</strong><span class="admin-status '+esc(p.status)+'">'+esc(p.status)+'</span></div><p>Payment: <b>'+esc(p.fee_status)+'</b> · Admin-granted: <b>'+(Number(p.admin_granted)===1?"Yes":"No")+'</b></p><p>Agreement: <b>'+(p.agreement_signed_at?"Signed":"Not signed") +'</b> · Portfolio: '+esc(p.portfolio_hostname||"—")+'</p>'+(p.agreement_signed_at?'<p>Signed by: '+esc(p.agreement_full_name||"—")+' · '+esc(p.agreement_phone||"—")+' · '+esc(p.agreement_location||"—")+' · '+esc(p.agreement_signed_at)+'</p>':'')+'<p>Applied: '+esc(p.created_at||"—")+'</p><div class="admin-devcloud-controls">'+(p.status!=="approved"?'<button class="admin-action" data-partner-action="approve" data-user="'+esc(p.user_id)+'">Approve</button>':'')+'<button class="admin-action" data-partner-action="set_fee_status" data-fee-status="paid" data-user="'+esc(p.user_id)+'">Mark paid</button><button class="admin-action" data-partner-action="set_fee_status" data-fee-status="unpaid" data-user="'+esc(p.user_id)+'">Mark unpaid</button><button class="admin-action" data-partner-action="suspend" data-user="'+esc(p.user_id)+'">Suspend</button><button class="admin-action" data-partner-action="revoke_access" data-user="'+esc(p.user_id)+'">Revoke partner access</button><button class="admin-action" data-partner-action="ban" data-user="'+esc(p.user_id)+'">Ban</button>'+(p.status!=="approved"?'<button class="admin-action" data-partner-action="reinstate" data-user="'+esc(p.user_id)+'">Reinstate</button>':'')+'<button class="admin-action" data-partner-action="reject" data-user="'+esc(p.user_id)+'">Reject</button></div></article>').join("")||"<p>No partner applications yet.</p>";
  $("admin-leads-list").innerHTML=(cache.leads||[]).map(l=>'<article class="admin-site-card"><div class="admin-site-card-top"><strong>'+esc(l.business_name)+'</strong><span class="admin-status">'+esc(l.record_status)+' · '+esc(l.status)+'</span></div><p>'+esc([l.phone,l.email,l.location].filter(Boolean).join(" · "))+'</p><p>Assigned: '+esc(l.partner_email||"Unclaimed")+'</p><div class="admin-devcloud-controls">'+(l.record_status==="draft"?'<button class="admin-action" data-lead-action="publish" data-id="'+esc(l.id)+'">Publish</button>':'')+(l.claimed_by?'<button class="admin-action" data-lead-action="release" data-id="'+esc(l.id)+'">Release claim</button>':'')+'<button class="admin-action" data-lead-action="assign" data-id="'+esc(l.id)+'">Assign / reassign</button><button class="admin-action" data-lead-action="archive" data-id="'+esc(l.id)+'">Archive</button></div></article>').join("")||"<p>No leads imported yet.</p>";
@@ -41,7 +42,50 @@ document.addEventListener("click",async e=>{
  try{await auth();const feeStatus=$("partner-grant-fee").value;await api("/api/admin/partners",{action:"grant_access",user_id:foundMember.user_id,email:foundMember.email,fee_status:feeStatus});message("partner-member-result","Partner access granted. Payment status: "+feeStatus+". The member must sign the agreement before accessing partner leads.");foundMember=null;await load();}
  catch(err){message("partner-member-result",err.message,true);button.disabled=false;}
 });
-$("partner-invite-form")?.addEventListener("submit",async e=>{e.preventDefault();try{await auth();const f=new FormData(e.currentTarget),d=await api("/api/admin/partners",{action:"create_invite",label:f.get("label"),max_uses:Number(f.get("max_uses"))});$("partner-invite-result").innerHTML='<a href="'+esc(d.invite_url)+'" target="_blank" rel="noopener">'+esc(d.invite_url)+'</a> <button type="button" id="copy-partner-invite">Copy link</button>'; $("copy-partner-invite").onclick=()=>navigator.clipboard.writeText(d.invite_url); }catch(err){message("partner-invite-result",err.message,true);}});
+function invitationState(invite){
+ const expired=invite.expires_at&&new Date(invite.expires_at).getTime()<=Date.now();
+ if(invite.revoked_at)return {label:"Revoked",className:"revoked"};
+ if(expired)return {label:"Expired",className:"expired"};
+ if(Number(invite.uses_count)>=Number(invite.max_uses))return {label:"Fully used",className:"used"};
+ return {label:"Active",className:"active"};
+}
+function renderInvitations(items){
+ const list=$("partner-invite-history");if(!list)return;
+ $("partner-invite-count").textContent=items.length+" link"+(items.length===1?"":"s");
+ list.innerHTML=items.map(invite=>{
+  const state=invitationState(invite),expiry=invite.expires_at?new Date(invite.expires_at).toLocaleString():"No expiry";
+  return '<article class="partner-invite-record"><div class="partner-invite-record-top"><strong>'+esc(invite.label||"Personal invitation")+'</strong><span class="partner-invite-state '+state.className+'">'+state.label+'</span></div><p>Uses: '+Number(invite.uses_count||0)+' / '+Number(invite.max_uses||1)+' · Fee waiver: '+(Number(invite.fee_waived)===1?"Yes":"No")+'</p><p>Expires: '+esc(expiry)+'<br>Created: '+esc(invite.created_at||"—")+'</p>'+(state.className==="active"?'<button class="admin-action" type="button" data-invite-revoke="'+esc(invite.id)+'">Revoke link</button>':"")+'</article>';
+ }).join("")||'<div class="admin-empty">No invitation links created yet.</div>';
+}
+async function copyInviteLink(){
+ const field=$("partner-invite-url"),button=$("partner-invite-copy");if(!field||!button)return;
+ try{
+  if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(field.value);}catch{field.focus();field.select();if(!document.execCommand("copy"))throw new Error("Copy is not supported on this browser. Select and copy the link manually.");}}
+  else{field.focus();field.select();if(!document.execCommand("copy"))throw new Error("Copy is not supported on this browser. Select and copy the link manually.");}
+  button.textContent="✓ Copied";message("partner-invite-copy-status","Invitation link copied. You can now share it with your invitee.");
+ }catch(err){message("partner-invite-copy-status",err.message,true);}
+}
+$("partner-invite-form")?.addEventListener("submit",async e=>{
+ e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent="Creating secure link…";
+ try{
+  await auth();const f=new FormData(form),localExpiry=String(f.get("expires_at")||"");
+  const expires_at=localExpiry?new Date(localExpiry).toISOString():null;
+  const d=await api("/api/admin/partners",{action:"create_invite",label:f.get("label"),max_uses:Number(f.get("max_uses")),expires_at});
+  const result=$("partner-invite-result");result.hidden=false;
+  result.innerHTML='<div class="partner-invite-success"><span class="partner-invite-success-mark">✓</span> Invitation link created successfully</div><div class="partner-invite-url-row"><input class="partner-invite-url" id="partner-invite-url" aria-label="Generated invitation URL" readonly value="'+esc(d.invite_url)+'"><button class="partner-invite-copy" id="partner-invite-copy" type="button">Copy link</button></div><div class="partner-invite-details"><span>Label: '+esc(d.label)+'</span><span>Maximum uses: '+Number(d.max_uses)+'</span><span>Fee waiver: Active</span><span>Expiry: '+esc(d.expires_at?new Date(d.expires_at).toLocaleString():"No expiry")+'</span></div><p id="partner-invite-copy-status" class="admin-message" role="status"></p>';
+  $("partner-invite-copy").addEventListener("click",copyInviteLink);
+  form.reset();form.elements.max_uses.value="1";
+  try{await load();}catch(refreshError){message("partner-invite-copy-status","Link created. Invitation history could not refresh: "+refreshError.message,true);}
+ }catch(err){message("partner-invite-result",err.message,true);$("partner-invite-result").hidden=false;}
+ finally{button.disabled=false;button.innerHTML="<span>＋</span> Create invitation link";}
+});
+document.addEventListener("click",async e=>{
+ const button=e.target.closest("[data-invite-revoke]");if(!button)return;
+ if(!confirm("Revoke this invitation link? Anyone who has not used it yet will no longer be able to apply through it."))return;
+ button.disabled=true;
+ try{await auth();await api("/api/admin/partners",{action:"revoke_invite",invitation_id:button.dataset.inviteRevoke});await load();}
+ catch(err){alert(err.message);button.disabled=false;}
+});
 $("lead-import-form")?.addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{await auth();const parsed=await api("/api/admin/leads",{action:"parse",raw_text:f.get("raw_text")});if(!parsed.leads.length)throw new Error("No usable leads found. Check the column headers and format.");const result=await api("/api/admin/leads",{action:"import",leads:parsed.leads,source_label:f.get("source_label")});message("lead-import-message","Imported "+result.added.length+" leads. Skipped "+result.duplicates.length+" possible duplicates. New leads remain drafts until published.");$("lead-import-preview").textContent="Imported "+result.added.length+" · duplicates "+result.duplicates.length;await load();}catch(err){message("lead-import-message",err.message,true);}});
 $("partner-admin-refresh")?.addEventListener("click",()=>load().catch(e=>alert(e.message)));
 $("lead-admin-refresh")?.addEventListener("click",()=>load().catch(e=>alert(e.message)));
