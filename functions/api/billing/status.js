@@ -16,7 +16,8 @@ export async function onRequestGet({ request, env }) {
     const user = await auth.json();
     if (!user?.id || !user.created_at) return json({ error: "Could not verify account details." }, 401);
     const now = Date.now();
-    const promoEligible = now >= new Date(PROMO_START).getTime() && now < new Date(PROMO_END).getTime();
+    const privateBillingAccount = String(user.email || "").trim().toLowerCase() === "trademonarchofficial@gmail.com";
+    const promoEligible = !privateBillingAccount && now >= new Date(PROMO_START).getTime() && now < new Date(PROMO_END).getTime();
     const result = await env.DB.prepare(
       "SELECT id, project_name, hostname, status, promo_eligible, activated_at, expires_at, created_at, cloudflare_account_id FROM managed_domains WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC"
     ).bind(user.id).all();
