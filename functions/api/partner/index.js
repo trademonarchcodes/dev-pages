@@ -35,7 +35,9 @@ export async function onRequestPost({request,env}) {
     if(existing&&["approved","pending"].includes(existing.status)&&["paid","waived","pending"].includes(existing.fee_status))return json({error:"Your partnership application already exists.",status:existing.status,fee_status:existing.fee_status},409);
     if(body.terms_accepted!==true||body.terms_version!=="2026-12-01")return json({error:"Please accept the current Partner Developer Agreement."},400);
     const portfolio=String(body.portfolio_hostname||"").trim().toLowerCase();
-    if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(portfolio))return json({error:"A portfolio website hosted on DEVPAGES is required."},400);
+    if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$/.test(portfolio))return json({error:"Enter your DEVPAGES portfolio hostname."},400);
+    const hostedPortfolio=await env.DB.prepare("SELECT id FROM managed_domains WHERE user_id=? AND lower(hostname)=? AND status='active' AND deleted_at IS NULL LIMIT 1").bind(user.id,portfolio).first();
+    if(!hostedPortfolio)return json({error:"Your portfolio must already be actively hosted through DEVPAGES before applying."},400);
     const inviteCode=String(body.invite_code||new URL(request.url).searchParams.get("invite")||"").trim();
     let invite=null;
     if(inviteCode) {
@@ -43,7 +45,7 @@ export async function onRequestPost({request,env}) {
     }
     if(invite?.fee_waived) {
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO partner_profiles(user_id,status,fee_status,fee_usd_cents,invitation_id,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,'pending','waived',1000,?,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET status='pending',fee_status='waived',invitation_id=excluded.invitation_id,portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,invite.id,portfolio,"2026-12-01"),
+        env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,invitation_id,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','waived',1000,?,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,status='pending',fee_status='waived',invitation_id=excluded.invitation_id,portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,user.email.toLowerCase(),invite.id,portfolio,"2026-12-01"),
         env.DB.prepare("UPDATE partner_invitations SET uses_count=uses_count+1 WHERE id=? AND uses_count<max_uses").bind(invite.id)
       ]);
       await logPartner(env,user,"application_submitted",{fee_status:"waived",portfolio},user.id,null,"partner");
@@ -52,7 +54,7 @@ export async function onRequestPost({request,env}) {
     if(!env.PAYSTACK_SECRET_KEY||!isPaystackKeyAllowed(env))return json({error:"Partnership payments are temporarily unavailable. Please try again later."},503);
     const reference="DPARTNER-"+crypto.randomUUID().replace(/-/g,"").slice(0,20).toUpperCase();
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO partner_profiles(user_id,status,fee_status,fee_usd_cents,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,'pending','pending',1000,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET status='pending',fee_status='pending',portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,portfolio,"2026-12-01"),
+      env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,portfolio_hostname,portfolio_verified_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','pending',1000,?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,status='pending',fee_status='pending',portfolio_hostname=excluded.portfolio_hostname,portfolio_verified_at=CURRENT_TIMESTAMP,terms_version=excluded.terms_version,terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(user.id,user.email.toLowerCase(),portfolio,"2026-12-01"),
       env.DB.prepare("INSERT INTO partner_payments(reference,user_id,amount_minor,currency,status) VALUES(?,?,?,'NGN','pending')").bind(reference,user.id,FEE_NGN_KOBO)
     ]);
     const response=await fetch("https://api.paystack.co/transaction/initialize",{method:"POST",headers:{Authorization:"Bearer "+env.PAYSTACK_SECRET_KEY,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({email:user.email,amount:FEE_NGN_KOBO,reference,callback_url:new URL("/account.html#partner",request.url).toString(),metadata:{user_id:user.id,purpose:"partner_developer_fee",fee_usd_cents:1000}})});
