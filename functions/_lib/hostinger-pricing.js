@@ -12,7 +12,7 @@ export async function fetchHostingerDomainPrice(env, tld) {
   if (!response.ok) throw new Error(data?.message || "Could not retrieve the registrar's current price.");
   const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
   const suffix = "." + tld.toUpperCase();
-  const item = items.find(x => String(x.name || "").toUpperCase().split(/\s/)[0].replace(/\*+$/, "").endsWith(suffix));
+  const item = items.find(x => String(x.name || "").toUpperCase().includes(suffix));
   if (!item) throw new Error("Hostinger has not supplied a current catalogue price for ." + tld + ".");
   const yearly = (item.prices || []).filter(x => String(x.period_unit || "").toLowerCase() === "year");
   const first = yearly.find(x => Number(x.first_period_price ?? x.price) > 0) || yearly[0];
