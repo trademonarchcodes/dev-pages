@@ -1,18 +1,29 @@
 let createClient;
+function loadSupabaseScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => window.supabase?.createClient ? resolve() : reject(new Error("Supabase browser library did not initialise."));
+    script.onerror = () => reject(new Error("Could not load Supabase browser library."));
+    document.head.appendChild(script);
+  });
+}
 try {
-  ({ createClient } = await import("https://esm.sh/@supabase/supabase-js@2.102.0"));
-} catch (primaryImportError) {
+  await loadSupabaseScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0");
+} catch (primaryLoadError) {
   try {
-    ({ createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm"));
-  } catch (fallbackImportError) {
+    await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0");
+  } catch (fallbackLoadError) {
     const loginMessage = document.getElementById("auth-message");
     if (loginMessage) {
-      loginMessage.textContent = "Secure sign-in could not load. Check your connection, refresh this page and try again.";
+      loginMessage.textContent = "Secure sign-in could not connect to the authentication service. Check your connection and try again.";
       loginMessage.className = "auth-message show error";
     }
-    throw fallbackImportError;
+    throw fallbackLoadError;
   }
 }
+createClient = window.supabase.createClient;
 
 const supabase = createClient(
   "https://xkkczzhjffocfywjlukr.supabase.co",
