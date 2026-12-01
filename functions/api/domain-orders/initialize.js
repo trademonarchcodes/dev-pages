@@ -51,8 +51,8 @@ export async function onRequestPost({ request, env }) {
     const items = Array.isArray(catalog.data) ? catalog.data : Array.isArray(catalog.data.data) ? catalog.data.data : [];
     const item = items.find(x => String(x.name || "").toUpperCase().includes("." + tld.toUpperCase()));
     const priceItem = item?.prices?.find(x => String(x.period_unit || "").toLowerCase() === "year") || item?.prices?.[0];
-    const itemId = priceItem?.id || item?.id;
-    if (!itemId) return json({ error: "The registrar has not returned a purchase price for this extension. Please contact support." }, 503);
+    const itemId = priceItem?.id;
+    if (!itemId || !priceItem) return json({ error: "The registrar has not returned a purchase price for this extension. Please contact support." }, 503);
     const supplierCents = Number(priceItem.first_period_price ?? priceItem.price);
     if (String(priceItem.currency || "USD").toUpperCase() !== "USD" || !Number.isFinite(supplierCents) || supplierCents > priceUsd * 100) {
       return json({ error: "The registrar's current first-year cost is higher than the DEVPAGES retail price. This domain needs a fresh quote before checkout." }, 409);
