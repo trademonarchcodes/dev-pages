@@ -2,7 +2,7 @@ import {createClient} from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2
 const supabase=createClient("https://xkkczzhjffocfywjlukr.supabase.co","sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const invite=params.get("partner_invite")||sessionStorage.getItem("devpages_partner_invite")||"";
-if(invite){sessionStorage.setItem("devpages_partner_invite",invite);$("apply-create-account").href="/partner-signup.html?partner_invite="+encodeURIComponent(invite);}
+if(invite){sessionStorage.setItem("devpages_partner_invite",invite);$("apply-create-account").href="/partner-signup.html?partner_invite="+encodeURIComponent(invite);const loginLink=$("apply-partner-login");if(loginLink)loginLink.href="/partner-login.html?partner_invite="+encodeURIComponent(invite);}
 let token="",profile=null,eligible=false;
 function say(text,bad=false){const el=$("apply-message");el.textContent=text;el.style.color=bad?"#ff9aaa":"#9be2bf";}
 async function auth(){const {data,error}=await supabase.auth.getSession();if(error)throw error;if(!data.session)return null;token=data.session.access_token;return data.session;}
