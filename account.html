@@ -141,18 +141,19 @@
       var saved = null;
       try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (_) {}
       var token = saved && (saved.access_token || (saved.currentSession && saved.currentSession.access_token));
-      Promise.resolve().then(function() {
-        if (!token) return null;
-        return fetch("https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/logout?scope=local",{
-          method:"POST",
-          headers:{"apikey":"sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN","Authorization":"Bearer " + token},
-          cache:"no-store"
-        }).catch(function(){ return null; });
-      }).finally(function() {
-        try { localStorage.removeItem(key); } catch (_) {}
-        try { sessionStorage.removeItem(key); sessionStorage.removeItem("devpages_partner_invite"); } catch (_) {}
-        location.replace("/login.html?logged_out=1");
-      });
+      if (token) {
+        try {
+          fetch("https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/logout?scope=local",{
+            method:"POST",
+            headers:{"apikey":"sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN","Authorization":"Bearer " + token},
+            cache:"no-store",
+            keepalive:true
+          }).catch(function(){});
+        } catch (_) {}
+      }
+      try { localStorage.removeItem(key); } catch (_) {}
+      try { sessionStorage.removeItem(key); sessionStorage.removeItem("devpages_partner_invite"); } catch (_) {}
+      location.replace("/login.html?logged_out=1");
     }
   });
   document.addEventListener("keydown",function(event){ if(event.key === "Escape") closeMenu(); });
