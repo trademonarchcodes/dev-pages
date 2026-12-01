@@ -7,10 +7,10 @@ async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET"
 function msg(id,s,bad=false){const el=$(id);if(el){el.textContent=s;el.style.color=bad?"#ff9aaa":"#9bbcff";}}
 function statusView(p){
  const card=$("partner-status-card"),app=$("partner-application-card"),workspace=$("partner-workspace");
- if(!p){app.hidden=false;card.hidden=true;workspace.hidden=true;return;}
- profile=p;app.hidden=true;card.hidden=false;workspace.hidden=p.status!=="approved"||!["paid","waived"].includes(p.fee_status);
- card.innerHTML='<small>APPLICATION STATUS</small><h2>'+esc(p.status.toUpperCase())+'</h2><p>Membership payment: <b>'+esc(p.fee_status)+'</b></p><p>Portfolio: '+esc(p.portfolio_hostname||"Not submitted")+'</p><p>'+(p.status==="pending"?"Your application is awaiting DEVPAGES review.":"Contact DEVPAGES if you need help with your partner account.")+'</p>';
- if(p.status==="approved"&&["paid","waived"].includes(p.fee_status))loadLeads().catch(e=>msg("partner-application-message",e.message,true));
+ if(!p||(p.status==="pending"&&p.fee_status==="unpaid")){app.hidden=false;card.hidden=true;workspace.hidden=true;const agreement=$("partner-agreement-state");if(agreement)agreement.innerHTML=p?.agreement_signed_at?"<strong style=\"color:#91e4bd\">Agreement signed ✓</strong><br>Signed by "+esc(p.agreement_full_name||"you")+" on "+esc(p.agreement_signed_at)+" UTC. You can now continue with your application. <a href=\"/partner-agreement.html\" target=\"_blank\" rel=\"noopener\">View signed agreement</a>":"Before applying, <a href=\"/partner-agreement.html\" style=\"color:#8bbaff\" target=\"_blank\" rel=\"noopener\">read and sign the Partner Developer Agreement</a>. Your signed copy will be saved to your account.";return;}
+ profile=p;app.hidden=true;card.hidden=false;workspace.hidden=p.status!=="approved"||!p.agreement_signed_at||(!["paid","waived"].includes(p.fee_status)&&Number(p.admin_granted)!==1);
+ card.innerHTML='<small>APPLICATION STATUS</small><h2>'+esc(p.status.toUpperCase())+'</h2><p>Payment status: <b>'+esc(p.fee_status)+'</b></p><p>Admin-granted access: <b>'+(Number(p.admin_granted)===1?"Yes":"No")+'</b></p><p>Agreement: <b>'+(p.agreement_signed_at?"Signed":"Not signed")+'</b></p><p>Portfolio: '+esc(p.portfolio_hostname||"Not submitted")+'</p><p>'+(p.status==="pending"?"Your application is awaiting DEVPAGES review.":"Contact DEVPAGES if you need help with your partner account.")+'</p>';
+ if(p.status==="approved"&&p.agreement_signed_at&&(["paid","waived"].includes(p.fee_status)||Number(p.admin_granted)===1))loadLeads().catch(e=>msg("partner-application-message",e.message,true));
 }
 async function loadPartner(){
  await auth();
@@ -24,7 +24,7 @@ $("partner-application-form")?.addEventListener("submit",async e=>{
  e.preventDefault();const b=e.currentTarget.querySelector("button[type=submit]");b.disabled=true;b.textContent="Submitting…";
  try{
   await auth();const invite=$("partner-invite-code").value.trim()||sessionStorage.getItem("devpages_partner_invite")||"";
-  const d=await api("/api/partner",{action:"apply",portfolio_hostname:$("partner-portfolio-hostname").value.trim(),invite_code:invite,terms_accepted:$("partner-terms").checked,terms_version:"2026-12-01"});
+  const d=await api("/api/partner",{action:"apply",portfolio_hostname:$("partner-portfolio-hostname").value.trim(),invite_code:invite,});
   if(d.authorization_url){location.href=d.authorization_url;return;}
   msg("partner-application-message",d.message);statusView(await api("/api/partner").then(x=>x.profile));
  }catch(err){msg("partner-application-message",err.message,true);}finally{b.disabled=false;b.textContent="Apply for partnership →";}
