@@ -85,4 +85,79 @@
 <div class="dash-card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><small>BUSINESS OPPORTUNITIES</small><h2>Available leads</h2></div><button type="button" class="developer-copy-link" id="partner-refresh">↻ Refresh</button></div><div id="partner-available-leads" style="display:grid;gap:12px;margin-top:16px"></div></div>
 <div class="dash-card" style="margin-top:16px"><small>YOUR PIPELINE</small><h2>My leads & reporting</h2><div id="partner-my-leads" style="display:grid;gap:12px;margin-top:16px"></div></div>
 <div class="dash-card" style="margin-top:16px"><small>ACCOUNTABILITY</small><h2>Lead activity</h2><div id="partner-activity" style="display:grid;gap:8px;margin-top:14px"></div></div><div class="dash-card" style="margin-top:16px"><small>UPDATES</small><h2>Notifications</h2><div id="partner-notifications" style="display:grid;gap:8px;margin-top:14px"></div></div>
-</div></section></div></div></main><script src="/account-controls.js?v=independent-controls-20261201-5"></script><script type="module" src="/account-auth.js?v=independent-controls-20261201-5"></script><script type="module" src="/partner-dashboard.js?v=3"></script><script type="module" src="/domain-centre.js?v=1"></script></body></html>
+</div></section></div></div></main><script>
+(function () {
+  "use strict";
+  var root = document.getElementById("private-dashboard");
+  if (!root) return;
+  var names = {overview:"Overview",websites:"My websites",domains:"Domain Centre",profile:"Developer profile",billing:"Billing & payments",partner:"Partner programme"};
+  function closeMenu() {
+    root.classList.remove("menu-open");
+    var toggle = document.getElementById("workspace-menu-toggle");
+    if (toggle) { toggle.setAttribute("aria-expanded","false"); toggle.setAttribute("aria-label","Open dashboard navigation"); }
+  }
+  function showPage(page, changeHash) {
+    if (!Object.prototype.hasOwnProperty.call(names,page)) page = "overview";
+    document.querySelectorAll("[data-dashboard-view]").forEach(function(view) {
+      var active = view.getAttribute("data-dashboard-view") === page;
+      view.hidden = !active;
+      view.classList.toggle("is-current",active);
+    });
+    document.querySelectorAll("[data-dashboard-page]").forEach(function(button) {
+      var active = button.getAttribute("data-dashboard-page") === page;
+      button.classList.toggle("is-active",active);
+      if (active) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
+    });
+    var title = document.getElementById("workspace-page-title");
+    if (title) title.textContent = names[page];
+    if (changeHash && location.hash !== "#" + page) history.replaceState(null,"","#" + page);
+    closeMenu();
+  }
+  document.addEventListener("click",function(event) {
+    var target = event.target && (event.target.closest ? event.target : event.target.parentElement);
+    if (!target || !target.closest) return;
+    var pageButton = target.closest("[data-dashboard-page]");
+    var quickButton = target.closest("[data-go-page]");
+    var menuButton = target.closest("#workspace-menu-toggle");
+    var overlay = target.closest("#workspace-overlay");
+    var signout = target.closest("#signout-button, #mobile-signout-button");
+    if (pageButton) { event.preventDefault(); showPage(pageButton.getAttribute("data-dashboard-page"),true); return; }
+    if (quickButton) { event.preventDefault(); showPage(quickButton.getAttribute("data-go-page"),true); return; }
+    if (menuButton) {
+      event.preventDefault();
+      var open = !root.classList.contains("menu-open");
+      root.classList.toggle("menu-open",open);
+      menuButton.setAttribute("aria-expanded",String(open));
+      menuButton.setAttribute("aria-label",open ? "Close dashboard navigation" : "Open dashboard navigation");
+      return;
+    }
+    if (overlay) { closeMenu(); return; }
+    if (signout) {
+      event.preventDefault();
+      if (signout.disabled) return;
+      signout.disabled = true;
+      signout.textContent = "Signing out…";
+      var key = "sb-xkkczzhjffocfywjlukr-auth-token";
+      var saved = null;
+      try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (_) {}
+      var token = saved && (saved.access_token || (saved.currentSession && saved.currentSession.access_token));
+      if (token) {
+        try {
+          fetch("https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/logout?scope=local",{
+            method:"POST",
+            headers:{"apikey":"sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN","Authorization":"Bearer " + token},
+            cache:"no-store",
+            keepalive:true
+          }).catch(function(){});
+        } catch (_) {}
+      }
+      try { localStorage.removeItem(key); } catch (_) {}
+      try { sessionStorage.removeItem(key); sessionStorage.removeItem("devpages_partner_invite"); } catch (_) {}
+      location.replace("/login.html?logged_out=1");
+    }
+  });
+  document.addEventListener("keydown",function(event){ if(event.key === "Escape") closeMenu(); });
+  window.addEventListener("hashchange",function(){ showPage(location.hash.slice(1),false); });
+  showPage(location.hash.slice(1),false);
+})();
+</script><script type="module" src="/account-auth.js?v=inline-controls-20261201-6"></script><script type="module" src="/partner-dashboard.js?v=3"></script><script type="module" src="/domain-centre.js?v=1"></script></body></html>
