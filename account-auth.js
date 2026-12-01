@@ -8,8 +8,12 @@ const supabase = createClient(
 
 const $ = (id) => document.getElementById(id);
 
+// Preserve personal partner invitations through signup and email confirmation.
+const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
+if (partnerInviteParam) sessionStorage.setItem("devpages_partner_invite", partnerInviteParam);
+
 const dashboard = $("private-dashboard");
-const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments" };
+const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments", partner: "Partner programme" };
 function setDashboardPage(page, updateUrl = true) {
   if (!pageNames[page]) page = "overview";
   document.querySelectorAll("[data-dashboard-view]").forEach(view => {
@@ -157,6 +161,8 @@ if (signupForm) {
 
   signupForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const partnerInvite = new URLSearchParams(location.search).get("partner_invite");
+    if (partnerInvite) sessionStorage.setItem("devpages_partner_invite", partnerInvite);
     if (!validateSignup()) {
       showMessage("Please correct the highlighted fields before creating your account.", "error");
       return;
@@ -176,7 +182,7 @@ if (signupForm) {
       if (error) throw error;
       if (data.session) {
         showMessage("Your DEVPAGES account is ready. Opening your dashboard…");
-        location.replace("/account.html");
+        location.replace(sessionStorage.getItem("devpages_partner_invite") ? "/account.html#partner" : "/account.html");
       } else {
         showMessage("Account request received. Check your inbox for the DEVPAGES email confirmation link. After confirming, return here to sign in.");
         signupForm.reset();
@@ -280,7 +286,8 @@ if (signout) {
 if ($("account-name")) {
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) {
-    location.replace("/signup.html");
+    const invite = new URLSearchParams(location.search).get("partner_invite");
+    location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
   } else {
     const dashboard = $("private-dashboard");
     if (dashboard) dashboard.hidden = false;
