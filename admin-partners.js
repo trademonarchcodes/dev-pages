@@ -74,7 +74,8 @@ $("partner-invite-form")?.addEventListener("submit",async e=>{
   const result=$("partner-invite-result");result.hidden=false;
   result.innerHTML='<div class="partner-invite-success"><span class="partner-invite-success-mark">✓</span> Invitation link created successfully</div><div class="partner-invite-url-row"><input class="partner-invite-url" id="partner-invite-url" aria-label="Generated invitation URL" readonly value="'+esc(d.invite_url)+'"><button class="partner-invite-copy" id="partner-invite-copy" type="button">Copy link</button></div><div class="partner-invite-details"><span>Label: '+esc(d.label)+'</span><span>Maximum uses: '+Number(d.max_uses)+'</span><span>Fee waiver: Active</span><span>Expiry: '+esc(d.expires_at?new Date(d.expires_at).toLocaleString():"No expiry")+'</span></div><p id="partner-invite-copy-status" class="admin-message" role="status"></p>';
   $("partner-invite-copy").addEventListener("click",copyInviteLink);
-  form.reset();form.elements.max_uses.value="1";await load();
+  form.reset();form.elements.max_uses.value="1";
+  try{await load();}catch(refreshError){message("partner-invite-copy-status","Link created. Invitation history could not refresh: "+refreshError.message,true);}
  }catch(err){message("partner-invite-result",err.message,true);$("partner-invite-result").hidden=false;}
  finally{button.disabled=false;button.innerHTML="<span>＋</span> Create invitation link";}
 });
