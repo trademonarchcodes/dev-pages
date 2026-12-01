@@ -159,5 +159,37 @@
   document.addEventListener("keydown",function(event){ if(event.key === "Escape") closeMenu(); });
   window.addEventListener("hashchange",function(){ showPage(location.hash.slice(1),false); });
   showPage(location.hash.slice(1),false);
+
+  // Render the saved Supabase identity immediately, without waiting for the SDK CDN.
+  (function bootstrapSavedAccount() {
+    var key = "sb-xkkczzhjffocfywjlukr-auth-token";
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key) || sessionStorage.getItem(key) || "null"); } catch (_) {}
+    var session = saved && (saved.currentSession || saved);
+    var token = session && session.access_token;
+    var user = session && session.user;
+    var name = document.getElementById("account-name");
+    var email = document.getElementById("account-email");
+    var status = document.getElementById("account-status");
+    if (!token || !user) return;
+    if (name) name.textContent = (user.user_metadata && user.user_metadata.full_name) || (user.email || "").split("@")[0] || "there";
+    if (email) email.textContent = user.email || "Checking saved account…";
+    if (status) status.textContent = "Saved session found · verifying";
+    var controller = new AbortController();
+    var timer = setTimeout(function(){ controller.abort(); }, 8000);
+    fetch("https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/user", {
+      headers: { "apikey": "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN", "Authorization": "Bearer " + token },
+      cache: "no-store", signal: controller.signal
+    }).then(function(response) {
+      if (!response.ok) throw new Error(response.status === 401 ? "Your saved sign-in has expired. Please sign in again." : "Could not verify your saved account (HTTP " + response.status + ").");
+      return response.json();
+    }).then(function(currentUser) {
+      if (name) name.textContent = (currentUser.user_metadata && currentUser.user_metadata.full_name) || (currentUser.email || "").split("@")[0] || "there";
+      if (email) email.textContent = currentUser.email || "Email unavailable";
+      if (status) status.textContent = currentUser.email_confirmed_at ? "Email verified" : "Email confirmation pending";
+    }).catch(function(error) {
+      if (status) status.textContent = error.name === "AbortError" ? "Account verification timed out · check your connection" : error.message;
+    }).finally(function(){ clearTimeout(timer); });
+  })();
 })();
 </script><script type="module" src="/account-auth.js?v=inline-controls-20261201-6"></script><script type="module" src="/partner-dashboard.js?v=3"></script><script type="module" src="/domain-centre.js?v=1"></script></body></html>
