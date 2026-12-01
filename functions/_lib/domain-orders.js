@@ -51,7 +51,7 @@ export async function processDomainOrderPayment(env, order, transaction) {
   if (!current) throw new Error("Domain order was not found.");
   if (current.status === "registered" || current.registration_status === "provider_processing") return { already_processed: true, status: current.registration_status };
   if (!["pending","paid"].includes(current.status)) throw new Error("This domain order cannot be processed.");
-  const lock = await env.DB.prepare("UPDATE domain_orders SET status='paid',registration_status='processing',paid_at=COALESCE(paid_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND registration_status IN ('not_started','failed') AND status IN ('pending','paid')").bind(current.id).run();
+  const lock = await env.DB.prepare("UPDATE domain_orders SET status='paid',registration_status='processing',paid_at=COALESCE(paid_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND registration_status='not_started' AND status IN ('pending','paid')").bind(current.id).run();
   if (!lock.meta?.changes) {
     const latest = await env.DB.prepare("SELECT registration_status,status FROM domain_orders WHERE id=?").bind(current.id).first();
     if (latest?.registration_status === "registered" || latest?.registration_status === "provider_processing") return { already_processed: true, status: latest.registration_status };
