@@ -3,6 +3,8 @@ import { requirePartner, logPartner, notifyPartnerAdmin, originAllowed } from ".
 export async function onRequestPost({request,env}) {
   if(!originAllowed(request))return json({error:"Request origin rejected."},403);
   const {user,error}=await requirePartner(request,env); if(error)return error;
+  const profile=await env.DB.prepare("SELECT portfolio_hostname FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+  if(!profile?.portfolio_hostname)return json({error:"Add your portfolio website in your Partner Dashboard before claiming business leads."},403);
   try {
     const {lead_id}=await request.json(); if(!lead_id)return json({error:"Lead ID is required."},400);
     const claimId=crypto.randomUUID();
