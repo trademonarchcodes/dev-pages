@@ -15,6 +15,10 @@ export function isPromoUser() {
   const now = Date.now();
   return now >= Date.parse(PROMO_START) && now < Date.parse(PROMO_END);
 }
+export function isInternalBillingUser(user) {
+  return String(user?.email || "").trim().toLowerCase() === "trademonarchofficial@gmail.com";
+}
+
 export function isPaystackKeyAllowed(env) {
   const mode=(env.PAYSTACK_MODE||"test").toLowerCase();
   if(mode!=="test"&&mode!=="live")return false;
