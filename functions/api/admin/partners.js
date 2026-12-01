@@ -81,7 +81,9 @@ export async function onRequestPost({request,env}) {
   if(!allowed.includes(b.action))return json({error:"Unsupported partner action."},400);
   const row=await env.DB.prepare("SELECT * FROM partner_profiles WHERE user_id=?").bind(userId).first();
   if(!row)return json({error:"Partner application not found."},404);
-  if(["approve","reinstate"].includes(b.action)&&!["paid","waived"].includes(row.fee_status)&&Number(row.admin_granted)!==1)return json({error:"Payment must be marked Paid or the admin must grant unpaid access before approval."},409);
+  if(b.action==="approve"&&(!row.agreement_signed_at||!row.application_submitted_at))return json({error:"The applicant must sign the current agreement and submit the application before approval."},409);
+  if(b.action==="reinstate"&&!row.agreement_signed_at)return json({error:"The partner must have a signed agreement before reinstatement."},409);
+  if(["approve","reinstate"].includes(b.action)&&!["paid","waived"].includes(row.fee_status)&&(b.action==="reinstate"||Number(row.admin_granted)!==1))return json({error:"Payment must be marked Paid before approval or reinstatement. Admin-granted unpaid access can be granted directly, but cannot be reinstated after suspension."},409);
   const status={approve:"approved",reject:"rejected",suspend:"suspended",ban:"banned",reinstate:"approved",revoke_access:"suspended"}[b.action];
   const adminGranted=b.action==="revoke_access"?0:Number(row.admin_granted||0);
   await env.DB.prepare("UPDATE partner_profiles SET status=?,admin_granted=?,approved_by=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,suspended_reason=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
