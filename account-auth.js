@@ -61,18 +61,22 @@ function loadSupabaseScript(src) {
   });
 }
 try {
-  await loadSupabaseScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0");
+  await loadSupabaseScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
 } catch (primaryLoadError) {
   try {
-    await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0");
+    await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
   } catch (fallbackLoadError) {
     const loginMessage = document.getElementById("auth-message");
     const dashboardShell = document.getElementById("private-dashboard");
     // Keep the existing dashboard design visible if the external auth SDK is unavailable.
     // Private data remains protected by the authenticated API endpoints.
     if (dashboardShell) dashboardShell.hidden = false;
+    const accountStatus = document.getElementById("account-status");
+    const accountEmail = document.getElementById("account-email");
+    if (accountStatus) accountStatus.textContent = "Sign-in service unavailable · saved account shown above if available";
+    if (accountEmail && accountEmail.textContent === "Loading your account details…") accountEmail.textContent = "Could not connect to the sign-in service. Check your connection and retry.";
     if (loginMessage) {
-      loginMessage.textContent = "Your dashboard layout is available, but the sign-in service could not load. Check your connection and refresh. Your account data remains protected.";
+      loginMessage.textContent = "The account page loaded, but the Supabase sign-in library could not be reached. Your saved account has not been changed. Check your connection and reload.";
       loginMessage.className = "auth-message show error";
     }
     throw fallbackLoadError;
