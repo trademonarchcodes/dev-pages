@@ -34,48 +34,8 @@ function setDashboardPage(page, updateUrl = true) {
   $("workspace-menu-toggle")?.setAttribute("aria-expanded", "false");
   $("workspace-menu-toggle")?.setAttribute("aria-label", "Open dashboard navigation");
 }
-const menuToggle = $("workspace-menu-toggle");
-const overlay = $("workspace-overlay");
-function toggleWorkspaceMenu(force) {
-  const open = typeof force === "boolean" ? force : !dashboard?.classList.contains("menu-open");
-  dashboard?.classList.toggle("menu-open", open);
-  menuToggle?.setAttribute("aria-expanded", String(open));
-  menuToggle?.setAttribute("aria-label", open ? "Close dashboard navigation" : "Open dashboard navigation");
-}
-// Delegate controls from the document so they remain functional even if
-// dashboard sections are replaced or another module fails during startup.
-document.addEventListener("click", async event => {
-  const nav = event.target.closest?.("[data-dashboard-page]");
-  const quickLink = event.target.closest?.("[data-go-page]");
-  const menuButton = event.target.closest?.("#workspace-menu-toggle");
-  const overlayClick = event.target.closest?.("#workspace-overlay");
-  const signoutButton = event.target.closest?.("#signout-button, #mobile-signout-button");
-  if (nav) { event.preventDefault(); setDashboardPage(nav.dataset.dashboardPage); return; }
-  if (quickLink) { event.preventDefault(); setDashboardPage(quickLink.dataset.goPage); return; }
-  if (menuButton) { event.preventDefault(); toggleWorkspaceMenu(); return; }
-  if (overlayClick) { toggleWorkspaceMenu(false); return; }
-  if (signoutButton) {
-    event.preventDefault();
-    if (!activeSupabaseClient) {
-      showMessage("Sign-out is still starting. Please try again in a moment.", "error");
-      return;
-    }
-    signoutButton.disabled = true;
-    signoutButton.textContent = "Signing out…";
-    try {
-      const { error } = await activeSupabaseClient.auth.signOut();
-      if (error) throw error;
-      location.replace("/login.html");
-    } catch (error) {
-      showMessage(friendlyError(error), "error");
-      signoutButton.disabled = false;
-      signoutButton.textContent = "Sign out";
-    }
-  }
-});
-document.addEventListener("keydown", event => { if (event.key === "Escape") toggleWorkspaceMenu(false); });
+// Navigation and sign-out are handled by the independent classic account-controls.js script.
 setDashboardPage(location.hash.slice(1), false);
-
 
 function loadSupabaseScript(src) {
   return new Promise((resolve, reject) => {
