@@ -7,6 +7,12 @@ async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET"
 function msg(id,s,bad=false){const el=$(id);if(el){el.textContent=s;el.style.color=bad?"#ff9aaa":"#9bbcff";}}
 function statusView(p,eligible=false){
  const card=$("partner-status-card"),app=$("partner-application-card"),workspace=$("partner-workspace");
+ if(location.pathname==="/account.html"&&(!p||p.status!=="approved")){
+  app.hidden=false;card.hidden=true;workspace.hidden=true;
+  if(p?.application_submitted_at){app.innerHTML="<small>APPLICATION STATUS</small><h2>Application under review</h2><p>Your Partner Developer application has been submitted. Current status: "+esc(String(p.status||"pending").toUpperCase())+".</p>";}
+  else{app.innerHTML="<small>DEVPAGES PARTNER NETWORK</small><h2>Apply to become a Partner Developer</h2><p>Continue to the dedicated application page to sign the agreement, pay the one-time $10 fee or use a valid personal invitation, and submit your application.</p><a class='auth-submit' href='/partner-apply.html' style='display:inline-block;text-decoration:none'>Open Partner Application →</a>";}
+  return;
+ }
  if(!p||(p.status==="pending"&&p.fee_status==="unpaid")){
   app.hidden=false;card.hidden=true;workspace.hidden=true;
   const form=$("partner-application-form"),notice=$("partner-eligibility-notice");
