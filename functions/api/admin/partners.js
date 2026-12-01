@@ -2,8 +2,11 @@ import { json } from "../../_lib/billing.js";
 import { requirePartnerAdmin, logPartner, sha256Hex, originAllowed } from "../../_lib/partner.js";
 export async function onRequestGet({request,env}) {
  const admin=await requirePartnerAdmin(request,env); if(!admin)return json({error:"Administrator access required."},403);
- const rows=await env.DB.prepare("SELECT p.* FROM partner_profiles p ORDER BY p.created_at DESC LIMIT 500").all();
- return json({partners:rows.results||[]});
+ const [rows,notifications]=await Promise.all([
+  env.DB.prepare("SELECT p.* FROM partner_profiles p ORDER BY p.created_at DESC LIMIT 500").all(),
+  env.DB.prepare("SELECT id,event_type,payload_json,read_at,created_at FROM partner_notifications WHERE recipient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(admin.email.toLowerCase()).all()
+ ]);
+ return json({partners:rows.results||[],notifications:notifications.results||[]});
 }
 export async function onRequestPost({request,env}) {
  if(!originAllowed(request))return json({error:"Request origin rejected."},403);
