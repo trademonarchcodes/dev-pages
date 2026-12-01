@@ -481,6 +481,7 @@ async function loadBillingStatus(user) {
     const domainForm = $("domain-create-form");
     const connectButton = $("cloudflare-connect-button");
     const hostingReady = Boolean(hostingHealth.connected);
+    const hostingDiagnostic = hostingHealth.code ? `${hostingHealth.message} (Code: ${hostingHealth.code})` : hostingHealth.message;
     const setupScreen = $("hosting-setup-screen");
     const retryHosting = $("retry-hosting-check");
     const connectionStatus = $("hosting-connection-status");
@@ -490,7 +491,7 @@ async function loadBillingStatus(user) {
     const dashNote = document.querySelector(".dash-note");
     const authMessage = $("auth-message");
     if (setupScreen) setupScreen.hidden = hostingReady;
-    if (connectionStatus) connectionStatus.textContent = hostingHealth.message;
+    if (connectionStatus) connectionStatus.textContent = hostingDiagnostic;
     if (retryHosting && !retryHosting.dataset.bound) {
       retryHosting.dataset.bound = "1";
       retryHosting.addEventListener("click", async () => {
@@ -519,11 +520,11 @@ async function loadBillingStatus(user) {
       domainForm.style.opacity = hostingReady ? "1" : ".45";
     }
     const cloudflareStatus = $("cloudflare-status");
-    if (cloudflareStatus) cloudflareStatus.textContent = hostingHealth.message;
+    if (cloudflareStatus) cloudflareStatus.textContent = hostingDiagnostic;
     const projectStatus = $("project-status");
     if (projectStatus) projectStatus.textContent = hostingReady ? "Hosting access enabled" : "Hosting access waiting for platform connection";
     summary.textContent = !hostingReady
-      ? hostingHealth.message
+      ? hostingDiagnostic
       : payload.account.promo_eligible && payload.promotion.active
         ? "Launch promotion active until 16 January 2027. Each eligible domain has its own countdown."
         : "Per domain: " + money(payload.pricing.setup_ngn) + " setup + " + money(payload.pricing.renewal_ngn) + " every 30 days.";
