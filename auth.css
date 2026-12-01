@@ -169,3 +169,6 @@
 @keyframes billing-spin{to{transform:rotate(360deg)}}
 @media(max-width:760px){.billing-overview-grid{grid-template-columns:1fr;gap:10px}.billing-stat-card{padding:15px}.billing-stat-icon{width:39px;height:39px;flex-basis:39px}.billing-page-heading{align-items:flex-start}.billing-history-heading{align-items:flex-start}}
 @media(max-width:480px){.billing-page-heading{flex-direction:column}.billing-page-heading .billing-refresh-button{align-self:flex-start}.payment-history-card{grid-template-columns:36px minmax(0,1fr);gap:10px;padding:12px}.payment-history-icon{width:35px;height:35px}.payment-history-side{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:space-between;justify-items:initial}.payment-history-amount{font-size:15px}.payment-verify-button{grid-column:2}.billing-secure-label{font-size:8px;padding:7px}}
+
+/* Dashboard failsafe: keep the overview visible if the authentication module cannot initialise. */
+.dev-workspace:not(.dashboard-ready) .workspace-content > .dashboard-view:first-child{display:block}
