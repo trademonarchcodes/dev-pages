@@ -940,10 +940,21 @@ async function loadPaymentHistory(user) {
     if (sessionError) throw sessionError;
     const token = sessionData.session?.access_token;
     if (!token) throw new Error("Your session has expired. Please sign in again.");
-    const response = await fetch("/api/billing/payments", {
-      headers: { Authorization: "Bearer " + token },
-      cache: "no-store"
-    });
+    const controller = new AbortController();
+    const requestTimer = setTimeout(() => controller.abort(), 12000);
+    let response;
+    try {
+      response = await fetch("/api/billing/payments", {
+        headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" },
+        cache: "no-store",
+        signal: controller.signal
+      });
+    } catch (requestError) {
+      if (requestError.name === "AbortError") throw new Error("Payment history request timed out. Check your connection and tap Try again.");
+      throw requestError;
+    } finally {
+      clearTimeout(requestTimer);
+    }
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Payment history is unavailable.");
     const payments = Array.isArray(payload.payments) ? payload.payments : [];
