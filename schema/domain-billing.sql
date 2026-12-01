@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS domain_payments (
   amount_kobo INTEGER NOT NULL,
   currency TEXT NOT NULL DEFAULT 'NGN',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','success','failed')),
+  payment_origin TEXT NOT NULL DEFAULT 'paystack' CHECK (payment_origin IN ('paystack','internal')),
   paid_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(domain_id) REFERENCES managed_domains(id)
