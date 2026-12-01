@@ -1,11 +1,29 @@
 let createClient;
+// Reveal the dashboard shell immediately. Account data is still loaded only
+// after Supabase authentication, and protected API routes enforce access.
+const dashboardShell = document.getElementById("private-dashboard");
+if (dashboardShell) dashboardShell.hidden = false;
+
 function loadSupabaseScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else if (window.supabase?.createClient) resolve();
+      else reject(new Error("Supabase browser library did not initialise."));
+    };
+    const timeout = setTimeout(() => {
+      script.remove();
+      finish(new Error("Timed out loading the Supabase browser library."));
+    }, 10000);
     script.src = src;
     script.async = true;
-    script.onload = () => window.supabase?.createClient ? resolve() : reject(new Error("Supabase browser library did not initialise."));
-    script.onerror = () => reject(new Error("Could not load Supabase browser library."));
+    script.onload = () => finish();
+    script.onerror = () => finish(new Error("Could not load Supabase browser library."));
     document.head.appendChild(script);
   });
 }
