@@ -12,10 +12,10 @@ export async function onRequestPost({request,env}) {
     if(!payment) return json({error:"Partner payment record not found."},404);
     if(payment.status==="success") return json({success:true,already_verified:true,message:"Your $10 application fee is confirmed. Submit your application to continue."});
     const transaction=await verifyPaystack(reference,env.PAYSTACK_SECRET_KEY);
-    if(Number(transaction.amount)!==Number(payment.amount_kobo) || transaction.currency!==payment.currency || transaction.reference!==payment.reference || String(transaction.customer?.email||"").toLowerCase()!==String(user.email||"").toLowerCase()) {
+    if(Number(transaction.amount)!==Number(payment.amount_minor) || transaction.currency!==payment.currency || transaction.reference!==payment.reference || String(transaction.customer?.email||"").toLowerCase()!==String(user.email||"").toLowerCase()) {
       return json({error:"The payment details do not match this application. Contact DEVPAGES support before retrying."},409);
     }
-    await env.DB.prepare("UPDATE partner_payments SET status='success',paid_at=CURRENT_TIMESTAMP WHERE reference=? AND user_id=? AND status='pending'").bind(reference,user.id).run();
+    await env.DB.prepare("UPDATE partner_payments SET status='success',paid_at=CURRENT_TIMESTAMP,provider_payload_json=? WHERE reference=? AND user_id=? AND status='pending'").bind(reference,user.id).run();
     await env.DB.prepare("UPDATE partner_profiles SET fee_status='paid',fee_paid_minor=?,fee_currency='NGN',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(payment.amount_kobo,user.id).run();
     await logPartner(env,user,"application_fee_paid",{reference,amount_kobo:payment.amount_kobo,currency:"NGN"},user.id,null,"partner");
     return json({success:true,message:"Your $10 application fee is confirmed. Submit your application to continue."});
