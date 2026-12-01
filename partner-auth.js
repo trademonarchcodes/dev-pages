@@ -1,7 +1,7 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm";
 const supabase = createClient("https://xkkczzhjffocfywjlukr.supabase.co", "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN", { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = id => document.getElementById(id);
-const message = $("auth-message");
+const message = $("auth-message");\nlet pendingConfirmationEmail = "";\nconst resendButton = $("resend-confirmation");
 function show(text, type = "success") { message.textContent = text; message.className = "auth-message show " + type; }
 function friendly(error) {
   const s = String(error?.message || "Something went wrong.");
@@ -29,7 +29,7 @@ if (signup) signup.addEventListener("submit", async event => {
     const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1", data: { full_name: name, account_intent: "partner_developer", legal_consent: { terms_version: "2026-11-27", privacy_policy_version: "2026-11-27" } } } });
     if (error) throw error;
     if (data.session) { show("Partner account created. Opening the agreement…"); location.replace("/partner-agreement.html"); }
-    else { signup.reset(); show("Registration started. Check your email and confirm your address. Then return to Partner Sign In."); }
+    else { pendingConfirmationEmail = email; signup.reset(); show("Registration started. Check your inbox and spam folder for the confirmation email. If it does not arrive, use the resend button below."); if (resendButton) resendButton.hidden = false; }
   } catch (error) { show(friendly(error), "error"); }
   finally { button.disabled = false; button.textContent = "Create Partner Account →"; }
 });
@@ -63,4 +63,15 @@ document.querySelectorAll("[data-password-target]").forEach(button => {
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a16 16 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1.1 0 2.1-.2 3-.5"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
   });
+});
+
+if (resendButton) resendButton.addEventListener("click", async () => {
+  if (!pendingConfirmationEmail) return show("Please submit the registration form again first.", "error");
+  resendButton.disabled = true; resendButton.textContent = "Sending…";
+  try {
+    const { error } = await supabase.auth.resend({ type: "signup", email: pendingConfirmationEmail, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1" } });
+    if (error) throw error;
+    show("Confirmation email requested. Check your inbox and spam folder.");
+  } catch (error) { show(friendly(error), "error"); }
+  finally { resendButton.disabled = false; resendButton.textContent = "Resend confirmation email"; }
 });
