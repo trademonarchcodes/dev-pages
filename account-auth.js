@@ -8,6 +8,10 @@ const supabase = createClient(
 
 const $ = (id) => document.getElementById(id);
 
+// Preserve personal partner invitations through signup and email confirmation.
+const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
+if (partnerInviteParam) sessionStorage.setItem("devpages_partner_invite", partnerInviteParam);
+
 const dashboard = $("private-dashboard");
 const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments", partner: "Partner programme" };
 function setDashboardPage(page, updateUrl = true) {
