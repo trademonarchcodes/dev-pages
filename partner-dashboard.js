@@ -8,9 +8,9 @@ function msg(id,s,bad=false){const el=$(id);if(el){el.textContent=s;el.style.col
 function statusView(p){
  const card=$("partner-status-card"),app=$("partner-application-card"),workspace=$("partner-workspace");
  if(!p||(p.status==="pending"&&p.fee_status==="unpaid")){app.hidden=false;card.hidden=true;workspace.hidden=true;const agreement=$("partner-agreement-state");if(agreement)agreement.innerHTML=p?.agreement_signed_at?"<strong style=\"color:#91e4bd\">Agreement signed ✓</strong><br>Signed by "+esc(p.agreement_full_name||"you")+" on "+esc(p.agreement_signed_at)+" UTC. You can now continue with your application. <a href=\"/partner-agreement.html\" target=\"_blank\" rel=\"noopener\">View signed agreement</a>":"Before applying, <a href=\"/partner-agreement.html\" style=\"color:#8bbaff\" target=\"_blank\" rel=\"noopener\">read and sign the Partner Developer Agreement</a>. Your signed copy will be saved to your account.";return;}
- profile=p;app.hidden=true;card.hidden=false;workspace.hidden=p.status!=="approved"||!p.agreement_signed_at||(!["paid","waived"].includes(p.fee_status)&&Number(p.admin_granted)!==1);
+ profile=p;app.hidden=true;card.hidden=false;const accessReady=p.status==="approved"&&p.agreement_signed_at&&(["paid","waived"].includes(p.fee_status)||Number(p.admin_granted)===1);const hasPortfolio=Boolean(String(p.portfolio_hostname||"").trim());const portfolioGate=$("partner-portfolio-gate");if(portfolioGate)portfolioGate.hidden=!accessReady||hasPortfolio;workspace.hidden=!accessReady||!hasPortfolio;
  card.innerHTML='<small>APPLICATION STATUS</small><h2>'+esc(p.status.toUpperCase())+'</h2><p>Payment status: <b>'+esc(p.fee_status)+'</b></p><p>Admin-granted access: <b>'+(Number(p.admin_granted)===1?"Yes":"No")+'</b></p><p>Agreement: <b>'+(p.agreement_signed_at?"Signed":"Not signed")+'</b></p><p>Portfolio: '+esc(p.portfolio_hostname||"Not submitted")+'</p><p>'+(!p.agreement_signed_at?'<a href="/partner-agreement.html">Read and sign your agreement</a>':"")+(p.status==="pending"?"Your application is awaiting DEVPAGES review.":"Contact DEVPAGES if you need help with your partner account.")+"</p>";
- if(p.status==="approved"&&p.agreement_signed_at&&(["paid","waived"].includes(p.fee_status)||Number(p.admin_granted)===1))loadLeads().catch(e=>msg("partner-application-message",e.message,true));
+ if(accessReady&&hasPortfolio)loadLeads().catch(e=>msg("partner-application-message",e.message,true));
 }
 async function loadPartner(){
  await auth();
@@ -20,6 +20,11 @@ async function loadPartner(){
  if(cb){try{const v=await api("/api/partner",{action:"verify",reference:cb});history.replaceState(null,"",location.pathname+"#partner");msg("partner-application-message",v.message);sessionStorage.removeItem("devpages_partner_invite");}catch(e){msg("partner-application-message",e.message,true);}}
  const d=await api("/api/partner");statusView(d.profile);
 }
+$("partner-portfolio-form")?.addEventListener("submit",async e=>{
+ e.preventDefault();const form=e.currentTarget,button=form.querySelector("button[type=submit]");button.disabled=true;button.textContent="Saving…";
+ try{await auth();const d=await api("/api/partner",{action:"update_portfolio",portfolio_hostname:$("partner-portfolio-url").value.trim()});msg("partner-portfolio-message",d.message);const profileData=await api("/api/partner");statusView(profileData.profile);}
+ catch(err){msg("partner-portfolio-message",err.message,true);}finally{button.disabled=false;button.textContent="Save portfolio & unlock leads →";}
+});
 $("partner-application-form")?.addEventListener("submit",async e=>{
  e.preventDefault();const b=e.currentTarget.querySelector("button[type=submit]");b.disabled=true;b.textContent="Submitting…";
  try{
