@@ -23,7 +23,8 @@ export async function onRequestPost({request,env}) {
       const response=await fetch("https://api.paystack.co/transaction/verify/"+encodeURIComponent(reference),{headers:{Authorization:"Bearer "+env.PAYSTACK_SECRET_KEY,Accept:"application/json"}});
       const data=await response.json();
       const txn=data.data;
-      if(!response.ok||!data.status||txn?.status!=="success"||txn.reference!==reference||Number(txn.amount)!==FEE_NGN_KOBO||txn.currency!=="NGN"||txn.metadata?.user_id!==user.id)return json({error:"The partnership payment could not be verified."},400);
+      const pendingPayment=await env.DB.prepare("SELECT reference FROM partner_payments WHERE reference=? AND user_id=? AND status='pending'").bind(reference,user.id).first();
+      if(!response.ok||!data.status||!pendingPayment||txn?.status!=="success"||txn.reference!==reference||Number(txn.amount)!==FEE_NGN_KOBO||txn.currency!=="NGN"||txn.metadata?.user_id!==user.id||txn.metadata?.purpose!=="partner_developer_fee")return json({error:"The partnership payment could not be verified."},400);
       await env.DB.batch([
         env.DB.prepare("UPDATE partner_payments SET status='success',paid_at=CURRENT_TIMESTAMP,provider_payload_json=? WHERE reference=? AND user_id=?").bind(JSON.stringify({channel:txn.channel,paid_at:txn.paid_at}),reference,user.id),
         env.DB.prepare("UPDATE partner_profiles SET fee_status='paid',fee_paid_minor=?,fee_currency='NGN',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND status IN ('pending','approved')").bind(FEE_NGN_KOBO,user.id)
