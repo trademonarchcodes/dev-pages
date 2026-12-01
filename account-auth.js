@@ -45,6 +45,7 @@ const dashboard = $("private-dashboard");
 const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments", partner: "Partner programme" };
 function setDashboardPage(page, updateUrl = true) {
   if (!pageNames[page]) page = "overview";
+  dashboard?.classList.add("dashboard-ready");
   document.querySelectorAll("[data-dashboard-view]").forEach(view => {
     const active = view.dataset.dashboardView === page;
     view.classList.toggle("is-current", active);
