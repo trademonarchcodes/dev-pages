@@ -35,6 +35,7 @@ function leadCard(l,claimed=false){
 }
 async function loadLeads(){
  leadData=await api("/api/partner/leads");
+ const stats=leadData.stats||{};$("partner-projects-won").textContent=Number(stats.projects_won||0)+" projects won";$("partner-performance").textContent=Number(stats.claims||0)+" total claims · "+Number(stats.reports||0)+" reports · "+Number(stats.hosted_sites||0)+" active hosted websites";
  $("partner-available-count").textContent=leadData.available.length;$("partner-mine-count").textContent=leadData.mine.length;
  $("partner-available-leads").innerHTML=leadData.available.map(x=>leadCard(x)).join("")||"<p>No available leads right now.</p>";
  $("partner-my-leads").innerHTML=leadData.mine.map(x=>leadCard(x,true)).join("")||"<p>You have not claimed any leads.</p>";
