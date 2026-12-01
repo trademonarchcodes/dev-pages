@@ -223,7 +223,7 @@ if (loginForm) {
       const response = await fetch("/api/partner", { headers: { Authorization: "Bearer " + data.session.access_token }, cache: "no-store" });
       const partner = response.ok ? await response.json() : null;
       const activePartner = partner?.profile?.status === "approved" && partner.profile.agreement_signed_at && (["paid","waived"].includes(partner.profile.fee_status) || Number(partner.profile.admin_granted) === 1);
-      location.replace(activePartner ? "/partner-dashboard.html" : "/account.html");
+      location.replace(partner?.profile?.status === "approved" ? (activePartner ? "/partner-dashboard.html" : "/partner-apply.html") : "/account.html");
     } catch (error) {
       showMessage(friendlyError(error), "error");
     } finally {
@@ -298,7 +298,7 @@ if ($("account-name")) {
       const partnerResponse = await fetch("/api/partner", { headers: { Authorization: "Bearer " + accessToken }, cache: "no-store" });
       const partnerData = partnerResponse.ok ? await partnerResponse.json() : null;
       const activePartner = partnerData?.profile?.status === "approved" && partnerData.profile.agreement_signed_at && (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
-      if (activePartner) { location.replace("/partner-dashboard.html"); return; }
+      if (partnerData?.profile?.status === "approved") { location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html"); return; }
     }
     const dashboard = $("private-dashboard");
     if (dashboard) dashboard.hidden = false;
