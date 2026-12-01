@@ -26,7 +26,7 @@ export async function onRequestPost({request,env}) {
   if(!allowed.includes(b.action))return json({error:"Unsupported partner action."},400);
   const row=await env.DB.prepare("SELECT * FROM partner_profiles WHERE user_id=?").bind(userId).first();
   if(!row)return json({error:"Partner application not found."},404);
-  if(b.action==="approve"&&!["paid","waived"].includes(row.fee_status))return json({error:"Partnership fee must be paid or waived before approval."},409);
+  if(["approve","reinstate"].includes(b.action)&&!["paid","waived"].includes(row.fee_status))return json({error:"Partnership fee must be paid or waived before partner access can be activated."},409);
   const status={approve:"approved",reject:"rejected",suspend:"suspended",ban:"banned",reinstate:"approved"}[b.action];
   await env.DB.prepare("UPDATE partner_profiles SET status=?,approved_by=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,suspended_reason=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
    .bind(status,admin.id,status,String(b.reason||"").slice(0,500)||null,userId).run();
