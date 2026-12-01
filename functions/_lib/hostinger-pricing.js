@@ -17,7 +17,7 @@ export async function fetchHostingerDomainPrice(env, tld) {
   const yearly = (item.prices || []).filter(x => String(x.period_unit || "").toLowerCase() === "year");
   const first = yearly.find(x => Number(x.first_period_price ?? x.price) > 0) || yearly[0];
   if (!first || String(first.currency || "USD").toUpperCase() !== "USD") throw new Error("A supported USD annual price is not available for ." + tld + ".");
-  const renewal = yearly.find(x => x.id !== first.id && Number(x.price) > 0) || first;
+  const renewal = first;
   const supplierFirstCents = Number(first.first_period_price ?? first.price);
   const supplierRenewalCents = Number(renewal.price ?? renewal.first_period_price);
   if (!Number.isFinite(supplierFirstCents) || supplierFirstCents <= 0 || !Number.isFinite(supplierRenewalCents) || supplierRenewalCents <= 0) {
