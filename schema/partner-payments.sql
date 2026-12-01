@@ -9,3 +9,4 @@ CREATE TABLE IF NOT EXISTS partner_payments (
   paid_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_partner_payments_user ON partner_payments(user_id, created_at DESC);
+ALTER TABLE partner_profiles ADD COLUMN application_submitted_at TEXT;
