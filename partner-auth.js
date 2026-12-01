@@ -64,14 +64,3 @@ document.querySelectorAll("[data-password-target]").forEach(button => {
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
   });
 });
-
-if (resendButton) resendButton.addEventListener("click", async () => {
-  if (!pendingConfirmationEmail) return show("Please submit the registration form again first.", "error");
-  resendButton.disabled = true; resendButton.textContent = "Sending…";
-  try {
-    const { error } = await supabase.auth.resend({ type: "signup", email: pendingConfirmationEmail, options: { emailRedirectTo: location.origin + "/partner-login.html?verified=1" } });
-    if (error) throw error;
-    show("Confirmation email requested. Check your inbox and spam folder.");
-  } catch (error) { show(friendly(error), "error"); }
-  finally { resendButton.disabled = false; resendButton.textContent = "Resend confirmation email"; }
-});
