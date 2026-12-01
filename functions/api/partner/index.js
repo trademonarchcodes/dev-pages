@@ -35,7 +35,7 @@ export async function onRequestPost({request,env}) {
     if(existing&&["approved","pending"].includes(existing.status)&&["paid","waived","pending"].includes(existing.fee_status))return json({error:"Your partnership application already exists.",status:existing.status,fee_status:existing.fee_status},409);
     if(body.terms_accepted!==true||body.terms_version!=="2026-12-01")return json({error:"Please accept the current Partner Developer Agreement."},400);
     const portfolio=String(body.portfolio_hostname||"").trim().toLowerCase();
-    if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$/.test(portfolio))return json({error:"Enter your DEVPAGES portfolio hostname."},400);
+    if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(portfolio))return json({error:"Enter your DEVPAGES portfolio hostname."},400);
     const hostedPortfolio=await env.DB.prepare("SELECT id FROM managed_domains WHERE user_id=? AND lower(hostname)=? AND status='active' AND deleted_at IS NULL LIMIT 1").bind(user.id,portfolio).first();
     if(!hostedPortfolio)return json({error:"Your portfolio must already be actively hosted through DEVPAGES before applying."},400);
     const inviteCode=String(body.invite_code||new URL(request.url).searchParams.get("invite")||"").trim();
