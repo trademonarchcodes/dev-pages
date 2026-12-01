@@ -1,4 +1,5 @@
 let createClient;
+let activeSupabaseClient = null;
 // Reveal the dashboard shell immediately. Account data is still loaded only
 // after Supabase authentication, and protected API routes enforce access.
 const dashboardShell = document.getElementById("private-dashboard");
@@ -8,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 
 // Preserve personal partner invitations through signup and email confirmation.
 const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
-if (partnerInviteParam) sessionStorage.setItem("devpages_partner_invite", partnerInviteParam);
+if (partnerInviteParam) { try { sessionStorage.setItem("devpages_partner_invite", partnerInviteParam); } catch (error) { console.warn("Could not preserve partner invitation in this browser.", error); } }
 
 const dashboard = $("private-dashboard");
 const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments", partner: "Partner programme" };
@@ -33,8 +34,6 @@ function setDashboardPage(page, updateUrl = true) {
   $("workspace-menu-toggle")?.setAttribute("aria-expanded", "false");
   $("workspace-menu-toggle")?.setAttribute("aria-label", "Open dashboard navigation");
 }
-document.querySelectorAll("[data-dashboard-page]").forEach(button => button.addEventListener("click", () => setDashboardPage(button.dataset.dashboardPage)));
-document.querySelectorAll("[data-go-page]").forEach(button => button.addEventListener("click", () => setDashboardPage(button.dataset.goPage)));
 const menuToggle = $("workspace-menu-toggle");
 const overlay = $("workspace-overlay");
 function toggleWorkspaceMenu(force) {
@@ -43,9 +42,37 @@ function toggleWorkspaceMenu(force) {
   menuToggle?.setAttribute("aria-expanded", String(open));
   menuToggle?.setAttribute("aria-label", open ? "Close dashboard navigation" : "Open dashboard navigation");
 }
-menuToggle?.addEventListener("click", () => toggleWorkspaceMenu());
-overlay?.addEventListener("click", () => toggleWorkspaceMenu(false));
-$("mobile-signout-button")?.addEventListener("click", () => $("signout-button")?.click());
+// Delegate controls from the document so they remain functional even if
+// dashboard sections are replaced or another module fails during startup.
+document.addEventListener("click", async event => {
+  const nav = event.target.closest?.("[data-dashboard-page]");
+  const quickLink = event.target.closest?.("[data-go-page]");
+  const menuButton = event.target.closest?.("#workspace-menu-toggle");
+  const overlayClick = event.target.closest?.("#workspace-overlay");
+  const signoutButton = event.target.closest?.("#signout-button, #mobile-signout-button");
+  if (nav) { event.preventDefault(); setDashboardPage(nav.dataset.dashboardPage); return; }
+  if (quickLink) { event.preventDefault(); setDashboardPage(quickLink.dataset.goPage); return; }
+  if (menuButton) { event.preventDefault(); toggleWorkspaceMenu(); return; }
+  if (overlayClick) { toggleWorkspaceMenu(false); return; }
+  if (signoutButton) {
+    event.preventDefault();
+    if (!activeSupabaseClient) {
+      showMessage("Sign-out is still starting. Please try again in a moment.", "error");
+      return;
+    }
+    signoutButton.disabled = true;
+    signoutButton.textContent = "Signing out…";
+    try {
+      const { error } = await activeSupabaseClient.auth.signOut();
+      if (error) throw error;
+      location.replace("/login.html");
+    } catch (error) {
+      showMessage(friendlyError(error), "error");
+      signoutButton.disabled = false;
+      signoutButton.textContent = "Sign out";
+    }
+  }
+});
 document.addEventListener("keydown", event => { if (event.key === "Escape") toggleWorkspaceMenu(false); });
 setDashboardPage(location.hash.slice(1), false);
 
@@ -93,7 +120,7 @@ try {
 }
 createClient = window.supabase.createClient;
 
-const supabase = createClient(
+const supabase = activeSupabaseClient = createClient(
   "https://xkkczzhjffocfywjlukr.supabase.co",
   "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
   { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
@@ -320,20 +347,6 @@ if (resetForm) {
     } finally {
       setBusy(submit, false);
     }
-  });
-}
-
-const signout = $("signout-button");
-if (signout) {
-  signout.addEventListener("click", async () => {
-    setBusy(signout, true, "Signing out…");
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      showMessage(friendlyError(error), "error");
-      setBusy(signout, false);
-      return;
-    }
-    location.replace("/login.html");
   });
 }
 
