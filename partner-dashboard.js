@@ -1,8 +1,22 @@
-import {createClient} from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/+esm";
-const supabase=createClient("https://xkkczzhjffocfywjlukr.supabase.co","sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",{auth:{persistSession:true,autoRefreshToken:true}});
+const SUPABASE_URL="https://xkkczzhjffocfywjlukr.supabase.co";
+const SUPABASE_KEY="sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN";
+const AUTH_STORAGE_KEY="sb-xkkczzhjffocfywjlukr-auth-token";
+function readPartnerSession(){
+ for(const storage of [window.localStorage,window.sessionStorage]){
+  try{const raw=storage.getItem(AUTH_STORAGE_KEY);if(!raw)continue;const saved=JSON.parse(raw);const session=saved&&(saved.currentSession||saved);if(session?.access_token)return session;}catch(error){console.warn("Could not read saved partner session.",error);}
+ }
+ return null;
+}
+async function uploadPartnerEvidence(key,file){
+ const objectPath=key.split("/").map(encodeURIComponent).join("/");
+ const response=await fetch(SUPABASE_URL+"/storage/v1/object/devpages-partner-evidence/"+objectPath,{method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+token,"Content-Type":file.type,"x-upsert":"false"},body:file});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(data.message||data.error||"Could not upload screenshot evidence.");
+ return data;
+}
 const $=id=>document.getElementById(id),esc=v=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let token="",profile=null,leadData={available:[],mine:[],activity:[]};
-async function auth(){const {data}=await supabase.auth.getSession();if(!data.session)throw new Error("Please sign in again.");token=data.session.access_token;return data.session;}
+async function auth(){const session=readPartnerSession();if(!session)throw new Error("Please sign in again.");token=session.access_token;return session;}
 async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed.");return d;}
 function msg(id,s,bad=false){const el=$(id);if(el){el.textContent=s;el.style.color=bad?"#ff9aaa":"#9bbcff";}}
 function statusView(p,eligible=false){
@@ -82,7 +96,7 @@ function openReport(lead){
   button.disabled=true;button.textContent="Uploading screenshots…";
   try{
    await auth();const evidence=[];
-   for(const file of files){if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>5242880)throw new Error("Each screenshot must be PNG, JPG or WebP and no larger than 5 MB.");const key=tokenUserId+"/"+crypto.randomUUID()+"-"+file.name.replace(/[^a-zA-Z0-9._-]/g,"_");const {error}=await supabase.storage.from("devpages-partner-evidence").upload(key,file,{contentType:file.type,upsert:false});if(error)throw error;evidence.push({object_key:key,mime_type:file.type,byte_size:file.size});}
+   for(const file of files){if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>5242880)throw new Error("Each screenshot must be PNG, JPG or WebP and no larger than 5 MB.");const key=tokenUserId+"/"+crypto.randomUUID()+"-"+file.name.replace(/[^a-zA-Z0-9._-]/g,"_");await uploadPartnerEvidence(key,file);evidence.push({object_key:key,mime_type:file.type,byte_size:file.size});}
    const fd=new FormData(form);const out=fd.get("outcome");await api("/api/partner/report",{lead_id:lead.id,outcome:out,contact_method:fd.get("contact_method"),notes:fd.get("notes"),project_hostname:fd.get("project_hostname"),evidence});
    wrap.remove();await loadLeads();
   }catch(err){msg("partner-report-message",err.message,true);button.disabled=false;button.textContent="Submit report & evidence →";}
@@ -92,4 +106,4 @@ let tokenUserId="";
 async function init(){try{const s=await auth();tokenUserId=s.user.id;await loadPartner();}catch(e){if(location.pathname==="/partner-dashboard.html")location.replace("/partner-login.html");else msg("partner-application-message",e.message,true);}}
 $("partner-refresh")?.addEventListener("click",()=>loadLeads().catch(e=>msg("partner-application-message",e.message,true)));
 if($("partner-programme-view"))init();
-$("partner-signout")?.addEventListener("click",async()=>{await supabase.auth.signOut();location.replace("/partner-login.html");});
+$("partner-signout")?.addEventListener("click",()=>{try{localStorage.removeItem(AUTH_STORAGE_KEY);}catch{}try{sessionStorage.removeItem(AUTH_STORAGE_KEY);}catch{}location.replace("/partner-login.html");});

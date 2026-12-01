@@ -7,6 +7,31 @@ if (dashboardShell) dashboardShell.hidden = false;
 
 const $ = (id) => document.getElementById(id);
 
+const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
+function readSavedAccountSession() {
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    try {
+      const raw = storage.getItem(AUTH_STORAGE_KEY);
+      if (!raw) continue;
+      const saved = JSON.parse(raw);
+      const session = saved && (saved.currentSession || saved);
+      if (session?.access_token) return session;
+    } catch (error) {
+      console.warn("Could not read saved DEVPAGES session.", error);
+    }
+  }
+  return null;
+}
+async function getAccountSession() {
+  const saved = readSavedAccountSession();
+  if (saved) return { data: { session: saved }, error: null };
+  return await Promise.race([
+    supabase.auth.getSession(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Session check timed out. Please reload and sign in again.")), 5000))
+  ]);
+}
+
+
 // Preserve personal partner invitations through signup and email confirmation.
 const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
 if (partnerInviteParam) { try { sessionStorage.setItem("devpages_partner_invite", partnerInviteParam); } catch (error) { console.warn("Could not preserve partner invitation in this browser.", error); } }
@@ -541,7 +566,7 @@ async function loadBillingStatus(user) {
   const paymentsSection = $("payments-section");
   if (!summary || !list) return;
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
+    const { data: sessionData } = await getAccountSession();
     const token = sessionData.session?.access_token;
     const response = await fetch("/api/billing/status", { headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" } });
     const payload = await response.json();
@@ -936,7 +961,7 @@ async function loadPaymentHistory(user) {
   if (pendingCount) pendingCount.textContent = "—";
 
   try {
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const { data: sessionData, error: sessionError } = await getAccountSession();
     if (sessionError) throw sessionError;
     const token = sessionData.session?.access_token;
     if (!token) throw new Error("Your session has expired. Please sign in again.");
