@@ -1,5 +1,5 @@
 import { json, getUser, isPaystackKeyAllowed } from "../../../_lib/billing.js";
-import { originAllowed } from "../../../_lib/partner.js";
+import { originAllowed, sha256Hex } from "../../../_lib/partner.js";
 
 const AMOUNT_KOBO = 1500000; // USD $10 equivalent at the DEVPAGES reference rate of ₦1,500/$1.
 export async function onRequestPost({request,env}) {
@@ -11,7 +11,6 @@ export async function onRequestPost({request,env}) {
     const body=await request.json().catch(()=>({}));
     const inviteCode=String(body.invite_code||"").trim();
     if (inviteCode) {
-      const {sha256Hex}=await import("../../../_lib/partner.js");
       const invite=await env.DB.prepare("SELECT id,fee_waived FROM partner_invitations WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND uses_count<max_uses").bind(await sha256Hex(inviteCode)).first();
       if (invite?.fee_waived===1) return json({fee_waived:true,message:"Your personal invitation waives the application fee. Continue to submit your application."});
     }
