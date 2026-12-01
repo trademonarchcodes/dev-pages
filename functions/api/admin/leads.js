@@ -71,10 +71,14 @@ export async function onRequestPost({request,env}) {
   if(b.action==="release"||b.action==="assign") {
    const id=String(b.lead_id||"");
    const lead=await env.DB.prepare("SELECT * FROM leads WHERE id=?").bind(id).first(); if(!lead)return json({error:"Lead not found."},404);
-   await env.DB.prepare("UPDATE lead_claims SET claim_state='released',released_at=CURRENT_TIMESTAMP,released_by=?,release_reason=? WHERE lead_id=? AND claim_state='active'").bind(admin.id,String(b.reason||"Admin reassignment").slice(0,300),id).run();
    if(b.action==="assign") {
+    if(lead.record_status!=="published"||["converted","invalid"].includes(lead.status))return json({error:"Only published, open leads can be assigned."},409);
     const partner=await env.DB.prepare("SELECT user_id FROM partner_profiles WHERE user_id=? AND status='approved' AND fee_status IN ('paid','waived')").bind(String(b.partner_user_id||"")).first();
     if(!partner)return json({error:"Selected partner is not active."},400);
+   }
+   await env.DB.prepare("UPDATE lead_claims SET claim_state='released',released_at=CURRENT_TIMESTAMP,released_by=?,release_reason=? WHERE lead_id=? AND claim_state='active'").bind(admin.id,String(b.reason||"Admin reassignment").slice(0,300),id).run();
+   if(b.action==="assign") {
+    const partner={user_id:String(b.partner_user_id)};
     const claimId=crypto.randomUUID();
     await env.DB.batch([
      env.DB.prepare("INSERT INTO lead_claims(id,lead_id,partner_user_id,claim_state) VALUES(?,?,?,'active')").bind(claimId,id,partner.user_id),
