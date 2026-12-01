@@ -32,10 +32,10 @@ export async function onRequestPost({request,env}) {
       return json({success:true,portfolio_hostname:portfolio,message:"Portfolio saved. Your Partner Developer lead access is now unlocked."});
     }
     if(body.action==="sign_agreement") {
-      const fullName=String(body.full_name||"").trim().replace(/\\s+/g," ").slice(0,120);
+      const fullName=String(body.full_name||"").trim().replace(/\s+/g," ").slice(0,120);
       const phone=String(body.phone||"").trim().slice(0,40);
       const location=String(body.location||"").trim().slice(0,120);
-      const signature=String(body.signature||"").trim().replace(/\\s+/g," ").slice(0,120);
+      const signature=String(body.signature||"").trim().replace(/\s+/g," ").slice(0,120);
       if(fullName.length<3||!phone||location.length<2||signature!==fullName||body.confirmed!==true)
         return json({error:"Complete your details, type your full legal name as your signature, and confirm the agreement."},400);
       if(existing) {
