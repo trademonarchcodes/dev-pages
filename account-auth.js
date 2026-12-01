@@ -16,8 +16,12 @@ try {
     await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0");
   } catch (fallbackLoadError) {
     const loginMessage = document.getElementById("auth-message");
+    const dashboardShell = document.getElementById("private-dashboard");
+    // Keep the existing dashboard design visible if the external auth SDK is unavailable.
+    // Private data remains protected by the authenticated API endpoints.
+    if (dashboardShell) dashboardShell.hidden = false;
     if (loginMessage) {
-      loginMessage.textContent = "Secure sign-in could not connect to the authentication service. Check your connection and try again.";
+      loginMessage.textContent = "Your dashboard layout is available, but the sign-in service could not load. Check your connection and refresh. Your account data remains protected.";
       loginMessage.className = "auth-message show error";
     }
     throw fallbackLoadError;
