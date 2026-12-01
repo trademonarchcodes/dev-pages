@@ -21,11 +21,12 @@ export async function onRequestGet({request,env}) {
   const found=await findMemberByEmail(env,memberEmail);
   return found.error?json({error:found.error},found.error.startsWith("Member search")?503:404):json(found);
  }
- const [rows,notifications]=await Promise.all([
+ const [rows,notifications,invitations]=await Promise.all([
   env.DB.prepare("SELECT p.* FROM partner_profiles p ORDER BY p.created_at DESC LIMIT 500").all(),
-  env.DB.prepare("SELECT id,event_type,payload_json,read_at,created_at FROM partner_notifications WHERE recipient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(admin.email.toLowerCase()).all()
+  env.DB.prepare("SELECT id,event_type,payload_json,read_at,created_at FROM partner_notifications WHERE recipient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(admin.email.toLowerCase()).all(),
+  env.DB.prepare("SELECT id,label,fee_waived,max_uses,uses_count,expires_at,revoked_at,created_at FROM partner_invitations ORDER BY created_at DESC LIMIT 30").all()
  ]);
- return json({partners:rows.results||[],notifications:notifications.results||[]});
+ return json({partners:rows.results||[],notifications:notifications.results||[],invitations:invitations.results||[]});
 }
 export async function onRequestPost({request,env}) {
  if(!originAllowed(request))return json({error:"Request origin rejected."},403);
@@ -34,11 +35,27 @@ export async function onRequestPost({request,env}) {
   const b=await request.json();
   if(b.action==="create_invite") {
    const token=[...crypto.getRandomValues(new Uint8Array(24))].map(x=>x.toString(16).padStart(2,"0")).join("");
-   const id=crypto.randomUUID(),max=Math.min(1000,Math.max(1,Number(b.max_uses)||1));
+   const id=crypto.randomUUID(),max=Number(b.max_uses);
+   if(!Number.isInteger(max)||max<1||max>1000)return json({error:"Maximum uses must be a whole number between 1 and 1,000."},400);
+   const label=String(b.label||"Personal invitation").trim().slice(0,100)||"Personal invitation";
+   let expiresAt=null;
+   if(b.expires_at) {
+    const parsed=new Date(b.expires_at);
+    if(!Number.isFinite(parsed.getTime())||parsed.getTime()<=Date.now())return json({error:"Invitation expiry must be a valid future date and time."},400);
+    expiresAt=parsed.toISOString();
+   }
    await env.DB.prepare("INSERT INTO partner_invitations(id,token_hash,label,fee_waived,max_uses,expires_at,created_by) VALUES(?,?,?,?,?,?,?)")
-    .bind(id,await sha256Hex(token),String(b.label||"Personal invitation").slice(0,100),b.fee_waived===false?0:1,max,b.expires_at||null,admin.id).run();
-   await logPartner(env,admin,"invitation_created",{id,label:b.label||"",fee_waived:b.fee_waived!==false,max_uses:max},null,null,"admin");
-   return json({success:true,invite_url:new URL("/partner-apply.html?partner_invite="+token,request.url).toString(),token});
+    .bind(id,await sha256Hex(token),label,1,max,expiresAt,admin.id).run();
+   await logPartner(env,admin,"invitation_created",{id,label,fee_waived:true,max_uses:max,expires_at:expiresAt},null,null,"admin");
+   return json({success:true,id,label,max_uses:max,expires_at:expiresAt,invite_url:new URL("/partner-apply.html?partner_invite="+token,request.url).toString()});
+  }
+  if(b.action==="revoke_invite") {
+   const id=String(b.invitation_id||"").trim();
+   if(!id)return json({error:"Invitation ID is required."},400);
+   const result=await env.DB.prepare("UPDATE partner_invitations SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND revoked_at IS NULL").bind(id).run();
+   if(!result.meta?.changes)return json({error:"Invitation not found or already revoked."},404);
+   await logPartner(env,admin,"invitation_revoked",{id},null,null,"admin");
+   return json({success:true});
   }
   if(b.action==="grant_access") {
    const userId=String(b.user_id||"").trim(),email=String(b.email||"").trim().toLowerCase();
