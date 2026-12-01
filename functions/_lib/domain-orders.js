@@ -11,7 +11,7 @@ async function hostinger(path, token, options = {}) {
   return { data, status: response.status };
 }
 
-async function connectDomainToPages(env, order, domain) {
+export async function connectDomainToPages(env, order, domain) {
   if (!order.pages_project_name) return { status: "not_requested" };
   const owned = await env.DB.prepare("SELECT project_name,cloudflare_account_id FROM managed_domains WHERE user_id=? AND project_name=? AND status IN ('active','provisioning') AND deleted_at IS NULL").bind(order.user_id,order.pages_project_name).first();
   if (!owned || !owned.cloudflare_account_id) throw new Error("The selected DEVPAGES website project is no longer available.");
