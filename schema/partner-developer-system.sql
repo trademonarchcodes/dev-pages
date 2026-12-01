@@ -6,6 +6,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS partner_profiles (
   user_id TEXT PRIMARY KEY,
+  email TEXT,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending','approved','suspended','banned','rejected')),
   fee_status TEXT NOT NULL DEFAULT 'unpaid'
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS lead_reports (
   notes TEXT,
   next_follow_up_at TEXT,
   client_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (client_confirmed IN (0,1)),
+  project_hostname TEXT,
   submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at TEXT,
   reviewed_by TEXT,
