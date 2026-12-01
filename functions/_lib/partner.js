@@ -25,11 +25,8 @@ export async function logPartner(env, actor, action, details = {}, partnerUserId
     .bind(crypto.randomUUID(),partnerUserId,leadId,actor?.id||"system",role,action,JSON.stringify(details)).run();
 }
 export async function notifyPartnerAdmin(env, eventType, payload = {}) {
-  const admin = await env.DB.prepare("SELECT user_id FROM partner_profiles WHERE lower(email)=? LIMIT 1").bind(ADMIN_EMAIL).first().catch(()=>null);
-  if (admin?.user_id) {
-    await env.DB.prepare("INSERT INTO partner_notifications(id,recipient_user_id,event_type,payload_json) VALUES(?,?,?,?)")
-      .bind(crypto.randomUUID(),admin.user_id,eventType,JSON.stringify(payload)).run();
-  }
+  await env.DB.prepare("INSERT INTO partner_notifications(id,recipient_user_id,event_type,payload_json) VALUES(?,?,?,?)")
+    .bind(crypto.randomUUID(),ADMIN_EMAIL,eventType,JSON.stringify(payload)).run().catch(()=>{});
   await env.DB.prepare("INSERT INTO admin_activity(id,admin_email,action,details_json) VALUES(?,?,?,?)")
     .bind(crypto.randomUUID(),ADMIN_EMAIL,"partner_"+eventType,JSON.stringify(payload)).run().catch(()=>{});
 }
