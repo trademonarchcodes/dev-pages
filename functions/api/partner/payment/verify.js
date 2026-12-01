@@ -10,7 +10,7 @@ export async function onRequestPost({request,env}) {
     if(typeof reference!=="string" || !reference.startsWith("dp_partner_")) return json({error:"A valid partner payment reference is required."},400);
     const payment=await env.DB.prepare("SELECT reference,user_id,amount_minor,currency,status FROM partner_payments WHERE reference=? AND user_id=?").bind(reference,user.id).first();
     if(!payment) return json({error:"Partner payment record not found."},404);
-    if(payment.status==="success") return json({success:true,already_verified:true,message:"Your $10 application fee is confirmed. Submit your application to continue."});
+    if(payment.status==="success"){await env.DB.prepare("UPDATE partner_profiles SET fee_status='paid',fee_paid_minor=?,fee_currency='NGN',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(payment.amount_minor,user.id).run();return json({success:true,already_verified:true,message:"Your $10 application fee is confirmed. Submit your application to continue."});}
     const transaction=await verifyPaystack(reference,env.PAYSTACK_SECRET_KEY);
     if(Number(transaction.amount)!==Number(payment.amount_minor) || transaction.currency!==payment.currency || transaction.reference!==payment.reference || String(transaction.customer?.email||"").toLowerCase()!==String(user.email||"").toLowerCase()) {
       return json({error:"The payment details do not match this application. Contact DEVPAGES support before retrying."},409);
