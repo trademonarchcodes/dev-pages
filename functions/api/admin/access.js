@@ -1,7 +1,6 @@
 import { json } from "../../_lib/billing.js";
 
+// Public response intentionally reveals no administrator identity or account details.
 export async function onRequestGet() {
-  return new Response(JSON.stringify({admin_email:"devlyonofficial@gmail.com",registration_restricted:true}), {
-    headers: {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}
-  });
+  return json({ registration_restricted: true });
 }

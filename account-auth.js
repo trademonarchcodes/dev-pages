@@ -184,7 +184,7 @@ if (signupForm) {
         showMessage("Your DEVPAGES account is ready. Opening your dashboard…");
         location.replace(sessionStorage.getItem("devpages_partner_invite") ? "/account.html#partner" : "/account.html");
       } else {
-        showMessage("Account request received. Check your inbox for the DEVPAGES email confirmation link. After confirming, return here to sign in.");
+        showMessage("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again.", "error");
         signupForm.reset();
         signupForm.querySelectorAll(".password-rules li").forEach((item) => {
           item.classList.remove("passed");
