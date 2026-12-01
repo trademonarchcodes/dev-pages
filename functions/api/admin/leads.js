@@ -1,22 +1,29 @@
 import { json } from "../../_lib/billing.js";
 import { requirePartnerAdmin, logPartner, originAllowed, normalizePhone } from "../../_lib/partner.js";
 const validOutcomes=["contacted","interested","converted","no_response","not_interested","invalid"];
+function splitRow(line,delimiter) {
+ const cells=[];let value="",quoted=false;
+ for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}else if(ch===delimiter&&!quoted){cells.push(value.trim());value="";}else value+=ch;}
+ cells.push(value.trim());return cells;
+}
 function parseRaw(raw) {
- const lines=String(raw||"").replace(/\r/g,"").split("\n").map(x=>x.trim()).filter(Boolean);
+ const lines=String(raw||"").replace(/\r/g,"").split("\n").filter(x=>x.trim());
  if(!lines.length)return [];
- const header=lines[0].split(/[\t,|;]/).map(x=>x.trim().toLowerCase());
- const aliases={name:["business name","business","company","name"],phone:["phone","phone number","mobile","telephone"],whatsapp:["whatsapp","whatsapp number"],email:["email","email address"],website:["website","website url","url"],location:["location","address","city"],category:["category","industry","business category"],notes:["notes","description"]};
- const find=(row,keys)=>{const i=header.findIndex(h=>keys.includes(h));return i>=0?row[i]||"":"";};
+ const first=lines[0],delimiter=first.includes("\t")?"\t":first.includes("|")?"|":first.includes(";")?";":",";
+ const header=splitRow(first,delimiter).map(x=>x.trim().toLowerCase());
+ const aliases={name:["business name","business","company","name","business_name"],phone:["phone","phone number","mobile","telephone"],whatsapp:["whatsapp","whatsapp number"],email:["email","email address"],website:["website","website url","url","website_url"],website_status:["website status","website_status"],location:["location","address","city"],category:["category","industry","business category"],notes:["notes","description"]};
  const hasHeader=header.some(h=>Object.values(aliases).flat().includes(h));
- if(hasHeader) return lines.slice(1).map(line=>{const c=line.split(/[\t,|;]/).map(x=>x.trim().replace(/^"|"$/g,""));return {business_name:find(c,aliases.name),phone:find(c,aliases.phone),whatsapp:find(c,aliases.whatsapp),email:find(c,aliases.email),website_url:find(c,aliases.website),location:find(c,aliases.location),category:find(c,aliases.category),notes:find(c,aliases.notes)};}).filter(x=>x.business_name||x.phone);
+ if(hasHeader) return lines.slice(1).map(line=>{
+  const row=splitRow(line,delimiter),get=keys=>{const i=header.findIndex(h=>keys.includes(h));return i>=0?row[i]||"":"";};
+  const website=get(aliases.website);
+  return {business_name:get(aliases.name),phone:get(aliases.phone),whatsapp:get(aliases.whatsapp),email:get(aliases.email),website_url:website,website_status:get(aliases.website_status)||(website?"has_website":"unknown"),location:get(aliases.location),category:get(aliases.category),notes:get(aliases.notes)};
+ }).filter(x=>x.business_name||x.phone);
  return lines.map(line=>{
-  const cols=line.split(/[\t|;]/).map(x=>x.trim());
-  const text=line;
-  const email=text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0]||"";
-  const website=text.match(/https?:\/\/[^\s,;|]+|www\.[^\s,;|]+/i)?.[0]||"";
-  const phone=text.match(/(?:\+?\d[\d\s().-]{6,}\d)/)?.[0]||"";
-  const cleaned=cols.filter(x=>x!==email&&x!==website&&x!==phone);
-  return {business_name:cleaned[0]||"",phone,whatsapp:"",email,website_url:website,location:cleaned[1]||"",category:cleaned[2]||"",notes:cleaned.slice(3).join(" ")};
+  const email=line.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0]||"";
+  const website=line.match(/https?:\/\/[^\s,;|]+|www\.[^\s,;|]+/i)?.[0]||"";
+  const phone=line.match(/(?:\+?\d[\d\s().-]{6,}\d)/)?.[0]||"";
+  const name=line.replace(email,"").replace(website,"").replace(phone,"").replace(/[\t,;|]/g," ").trim();
+  return {business_name:name,phone,whatsapp:"",email,website_url:website,website_status:website?"has_website":"unknown",location:"",category:"",notes:""};
  }).filter(x=>x.business_name||x.phone);
 }
 export async function onRequestGet({request,env}) {
