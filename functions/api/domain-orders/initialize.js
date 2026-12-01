@@ -45,6 +45,7 @@ export async function onRequestPost({ request, env }) {
     const availRows = Array.isArray(availability.data) ? availability.data : Array.isArray(availability.data.data) ? availability.data.data : [];
     const available = availRows.find(x => String(x.domain || "").toLowerCase() === domain || String(x.tld || "").toLowerCase() === tld);
     if (!available || !(available.is_available ?? available.available)) return json({ error: "This domain is no longer available. Please search again." }, 409);
+    if (available.is_premium ?? available.premium) return json({ error: "This is a premium domain. Please contact DEVPAGES for a confirmed premium quote." }, 409);
 
     const livePrice = await fetchHostingerDomainPrice(env, tld);
     const amountKobo = livePrice.first_year_ngn * 100;
