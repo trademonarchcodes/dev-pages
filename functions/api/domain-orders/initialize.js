@@ -53,6 +53,10 @@ export async function onRequestPost({ request, env }) {
     const priceItem = item?.prices?.find(x => String(x.period_unit || "").toLowerCase() === "year") || item?.prices?.[0];
     const itemId = priceItem?.id || item?.id;
     if (!itemId) return json({ error: "The registrar has not returned a purchase price for this extension. Please contact support." }, 503);
+    const supplierCents = Number(priceItem.first_period_price ?? priceItem.price);
+    if (String(priceItem.currency || "USD").toUpperCase() !== "USD" || !Number.isFinite(supplierCents) || supplierCents > priceUsd * 100) {
+      return json({ error: "The registrar's current first-year cost is higher than the DEVPAGES retail price. This domain needs a fresh quote before checkout." }, 409);
+    }
 
     const amountKobo = Math.round(priceUsd * USD_NGN * 100);
     const orderId = crypto.randomUUID();
