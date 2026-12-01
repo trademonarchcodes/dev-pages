@@ -1,7 +1,7 @@
 import { json, getUser } from "../../_lib/billing.js";
 import { fetchHostingerDomainPrice } from "../../_lib/hostinger-pricing.js";
 
-const TLDS = ["com","net","org","online","shop","io","com.ng","ng","co","dev","app","site","store"];
+const TLDS = ["com","net","org","online","shop"];
 
 export async function onRequestGet({ request, env }) {
   const origin = request.headers.get("Origin");
