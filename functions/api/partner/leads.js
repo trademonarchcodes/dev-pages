@@ -3,6 +3,8 @@ import { requirePartner } from "../../_lib/partner.js";
 export async function onRequestGet({request,env}) {
   const {user,error}=await requirePartner(request,env);
   if(error)return error;
+  const profile=await env.DB.prepare("SELECT portfolio_hostname FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+  if(!profile?.portfolio_hostname)return json({error:"Add your portfolio website in your Partner Dashboard before accessing business leads."},403);
   const [available,mine,activity,claims,reports,hosted]=await Promise.all([
     env.DB.prepare("SELECT id,business_name,category,phone,whatsapp,email,website_url,website_status,location,notes,source_date,created_at FROM leads WHERE record_status='published' AND status='available' ORDER BY created_at DESC LIMIT 250").all(),
     env.DB.prepare("SELECT l.*,c.claimed_at AS my_claimed_at FROM leads l LEFT JOIN lead_claims c ON c.lead_id=l.id AND c.partner_user_id=? AND c.claim_state='active' WHERE l.claimed_by=? ORDER BY l.last_activity_at DESC LIMIT 250").bind(user.id,user.id).all(),
