@@ -43,6 +43,7 @@ export async function onRequestPost({request,env}) {
     let invite=null;
     if(inviteCode) {
       invite=await env.DB.prepare("SELECT * FROM partner_invitations WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND uses_count<max_uses").bind(await sha256Hex(inviteCode)).first();
+      if(!invite)return json({error:"This personal invitation is invalid, expired or has reached its usage limit."},400);
     }
     if(invite?.fee_waived) {
       const consumed=await env.DB.prepare("UPDATE partner_invitations SET uses_count=uses_count+1 WHERE id=? AND revoked_at IS NULL AND uses_count<max_uses AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))").bind(invite.id).run();
