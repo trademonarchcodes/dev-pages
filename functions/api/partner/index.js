@@ -39,7 +39,7 @@ export async function onRequestPost({request,env}) {
       if(fullName.length<3||!phone||location.length<2||signature!==fullName||body.confirmed!==true)
         return json({error:"Complete your details, type your full legal name as your signature, and confirm the agreement."},400);
       if(existing) {
-        await env.DB.prepare("UPDATE partner_profiles SET email=?,agreement_full_name=?,agreement_phone=?,agreement_location=?,agreement_signature=?,agreement_version='2026-12-01-v2',agreement_signed_at=CURRENT_TIMESTAMP,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,application_submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
+        await env.DB.prepare("UPDATE partner_profiles SET email=?,agreement_full_name=?,agreement_phone=?,agreement_location=?,agreement_signature=?,agreement_version='2026-12-01-v2',agreement_signed_at=CURRENT_TIMESTAMP,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
           .bind(user.email.toLowerCase(),fullName,phone,location,signature,user.id).run();
       } else {
         await env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','unpaid',1000,?,?,?,?,'2026-12-01-v2',CURRENT_TIMESTAMP,'2026-12-01-v2',CURRENT_TIMESTAMP)")
@@ -76,7 +76,7 @@ export async function onRequestPost({request,env}) {
       if(!consumed.meta?.changes)return json({error:"This invitation link has reached its usage limit or expired."},409);
     }
     const feeStatus=feeWaived?"waived":existing.fee_status;
-    await env.DB.prepare("UPDATE partner_profiles SET email=?,status='pending',fee_status=?,invitation_id=COALESCE(?,invitation_id),portfolio_hostname=?,portfolio_verified_at=NULL,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
+    await env.DB.prepare("UPDATE partner_profiles SET email=?,status='pending',fee_status=?,invitation_id=COALESCE(?,invitation_id),portfolio_hostname=?,portfolio_verified_at=NULL,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,application_submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
       .bind(user.email.toLowerCase(),feeStatus,invite?.id||null,portfolio,user.id).run();
     await logPartner(env,user,"application_submitted",{fee_status:feeStatus,fee_source:feeWaived?"personal_invitation":"verified_partner_payment",portfolio},user.id,null,"partner");
     return json({success:true,fee_status:feeStatus,status:"pending",message:"Your Partner Developer application has been submitted. DEVPAGES will review it and notify you after a decision."});
