@@ -182,7 +182,7 @@ if (signupForm) {
       if (error) throw error;
       if (data.session) {
         showMessage("Your DEVPAGES account is ready. Opening your dashboard…");
-        location.replace(sessionStorage.getItem("devpages_partner_invite") ? "/account.html#partner" : "/account.html");
+        location.replace(sessionStorage.getItem("devpages_partner_invite") ? "/partner-apply.html?partner_invite=" + encodeURIComponent(sessionStorage.getItem("devpages_partner_invite")) : "/account.html");
       } else {
         showMessage("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again.", "error");
         signupForm.reset();
@@ -218,9 +218,12 @@ if (loginForm) {
     const password = $("password").value;
     setBusy(button, true, "Signing in…");
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      location.replace("/account.html");
+      const response = await fetch("/api/partner", { headers: { Authorization: "Bearer " + data.session.access_token }, cache: "no-store" });
+      const partner = response.ok ? await response.json() : null;
+      const activePartner = partner?.profile?.status === "approved" && partner.profile.agreement_signed_at && (["paid","waived"].includes(partner.profile.fee_status) || Number(partner.profile.admin_granted) === 1);
+      location.replace(activePartner ? "/partner-dashboard.html" : "/account.html");
     } catch (error) {
       showMessage(friendlyError(error), "error");
     } finally {
@@ -289,6 +292,14 @@ if ($("account-name")) {
     const invite = new URLSearchParams(location.search).get("partner_invite");
     location.replace(invite ? "/signup.html?partner_invite=" + encodeURIComponent(invite) : "/signup.html");
   } else {
+    const sessionResult = await supabase.auth.getSession();
+    const accessToken = sessionResult.data.session?.access_token;
+    if (accessToken) {
+      const partnerResponse = await fetch("/api/partner", { headers: { Authorization: "Bearer " + accessToken }, cache: "no-store" });
+      const partnerData = partnerResponse.ok ? await partnerResponse.json() : null;
+      const activePartner = partnerData?.profile?.status === "approved" && partnerData.profile.agreement_signed_at && (["paid","waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
+      if (activePartner) { location.replace("/partner-dashboard.html"); return; }
+    }
     const dashboard = $("private-dashboard");
     if (dashboard) dashboard.hidden = false;
     const user = data.user;
