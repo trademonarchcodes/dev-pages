@@ -4,7 +4,7 @@ import { partnerUser, logPartner, originAllowed, sha256Hex } from "../../_lib/pa
 export async function onRequestGet({request,env}) {
   const {user,error}=await partnerUser(request,env);
   if(error)return error;
-  const profile=await env.DB.prepare("SELECT status,fee_status,fee_usd_cents,fee_paid_minor,fee_currency,portfolio_hostname,terms_version,terms_accepted_at,approved_at,created_at,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,admin_granted FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+  const profile=await env.DB.prepare("SELECT status,fee_status,fee_usd_cents,fee_paid_minor,fee_currency,portfolio_hostname,terms_version,terms_accepted_at,approved_at,created_at,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,admin_granted,application_submitted_at FROM partner_profiles WHERE user_id=?").bind(user.id).first();
   const inviteCode=String(new URL(request.url).searchParams.get("invite")||"").trim();
   let invitation=null;
   if(inviteCode&&inviteCode.length<=256) invitation=await env.DB.prepare("SELECT id,fee_waived FROM partner_invitations WHERE token_hash=? AND revoked_at IS NULL AND fee_waived=1 AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND uses_count<max_uses").bind(await sha256Hex(inviteCode)).first();
@@ -39,7 +39,7 @@ export async function onRequestPost({request,env}) {
       if(fullName.length<3||!phone||location.length<2||signature!==fullName||body.confirmed!==true)
         return json({error:"Complete your details, type your full legal name as your signature, and confirm the agreement."},400);
       if(existing) {
-        await env.DB.prepare("UPDATE partner_profiles SET email=?,agreement_full_name=?,agreement_phone=?,agreement_location=?,agreement_signature=?,agreement_version='2026-12-01-v2',agreement_signed_at=CURRENT_TIMESTAMP,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
+        await env.DB.prepare("UPDATE partner_profiles SET email=?,agreement_full_name=?,agreement_phone=?,agreement_location=?,agreement_signature=?,agreement_version='2026-12-01-v2',agreement_signed_at=CURRENT_TIMESTAMP,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,application_submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
           .bind(user.email.toLowerCase(),fullName,phone,location,signature,user.id).run();
       } else {
         await env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','unpaid',1000,?,?,?,?,'2026-12-01-v2',CURRENT_TIMESTAMP,'2026-12-01-v2',CURRENT_TIMESTAMP)")
@@ -51,7 +51,7 @@ export async function onRequestPost({request,env}) {
     if(body.action!=="apply")return json({error:"Unsupported action."},400);
     if(!existing?.agreement_signed_at||existing.agreement_version!=="2026-12-01-v2")return json({error:"Please read and sign the current Partner Developer Agreement before applying."},400);
     if(existing.status==="approved")return json({error:"Your Partner Developer account is already approved."},409);
-    if(existing.status==="pending"&&(["paid","waived"].includes(existing.fee_status)||Number(existing.admin_granted)===1))return json({error:"Your application has already been submitted and is awaiting DEVPAGES review.",status:"pending"},409);
+    if(existing.application_submitted_at)return json({error:"Your application has already been submitted and is awaiting DEVPAGES review.",status:"pending"},409);
     const portfolioInput=String(body.portfolio_hostname||"").trim();
     let portfolio="";
     if(portfolioInput) {
