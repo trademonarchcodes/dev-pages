@@ -1,4 +1,4 @@
-import { json, getUser, isPromoUser, PROMO_ACCESS_END, PLATFORM_CF_ACCOUNT_ID, getCloudflareAccessToken } from "../../_lib/billing.js";
+import { json, getUser, isPromoUser, PROMO_ACCESS_END, PLATFORM_CF_ACCOUNT_ID, getCloudflareAccessToken, isInternalBillingUser } from "../../_lib/billing.js";
 
 export async function onRequestPost({ request, env }) {
   if (request.headers.get("Origin") !== new URL(request.url).origin) return json({ error: "Request origin rejected." }, 403);
@@ -55,7 +55,7 @@ export async function onRequestPost({ request, env }) {
       ? (returnedSubdomain.endsWith(".pages.dev") ? returnedSubdomain : returnedSubdomain + ".pages.dev")
       : actualName + ".pages.dev";
     const requestedHostname = name + ".pages.dev";
-    const promo = isPromoUser() && Date.now() < Date.parse(PROMO_ACCESS_END);
+    const promo = !isInternalBillingUser(user) && isPromoUser() && Date.now() < Date.parse(PROMO_ACCESS_END);
     const id = crypto.randomUUID();
     const expiry = promo ? PROMO_ACCESS_END : null;
 
