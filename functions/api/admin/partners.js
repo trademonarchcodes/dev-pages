@@ -2,7 +2,7 @@ import { json } from "../../_lib/billing.js";
 import { requirePartnerAdmin, logPartner, sha256Hex, originAllowed } from "../../_lib/partner.js";
 export async function onRequestGet({request,env}) {
  const admin=await requirePartnerAdmin(request,env); if(!admin)return json({error:"Administrator access required."},403);
- const rows=await env.DB.prepare("SELECT p.*,u.email FROM partner_profiles p LEFT JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 500").all();
+ const rows=await env.DB.prepare("SELECT p.* FROM partner_profiles p ORDER BY p.created_at DESC LIMIT 500").all();
  return json({partners:rows.results||[]});
 }
 export async function onRequestPost({request,env}) {
@@ -27,6 +27,10 @@ export async function onRequestPost({request,env}) {
   const status={approve:"approved",reject:"rejected",suspend:"suspended",ban:"banned",reinstate:"approved"}[b.action];
   await env.DB.prepare("UPDATE partner_profiles SET status=?,approved_by=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,suspended_reason=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
    .bind(status,admin.id,status,String(b.reason||"").slice(0,500)||null,userId).run();
+  if(status!=="approved") {
+   await env.DB.prepare("UPDATE lead_claims SET claim_state='released',released_at=CURRENT_TIMESTAMP,released_by=?,release_reason=? WHERE partner_user_id=? AND claim_state='active'").bind(admin.id,"Partner "+status,userId).run();
+   await env.DB.prepare("UPDATE leads SET status='available',claimed_by=NULL,claimed_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE claimed_by=? AND status NOT IN ('converted','invalid')").bind(userId).run();
+  }
   await env.DB.prepare("INSERT INTO partner_notifications(id,recipient_user_id,event_type,payload_json) VALUES(?,?,?,?)")
    .bind(crypto.randomUUID(),userId,"partner_"+status,JSON.stringify({reason:b.reason||null})).run();
   await logPartner(env,admin,"partner_"+b.action,{user_id:userId,reason:b.reason||null},userId,null,"admin");
