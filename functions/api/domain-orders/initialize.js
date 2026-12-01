@@ -38,6 +38,7 @@ export async function onRequestPost({ request, env }) {
     const required = ["first_name","last_name","email","phone","address","city","state","zip","country"];
     for (const field of required) if (!clean(contact[field])) return json({ error: "Please complete all domain contact fields." }, 400);
     if (!validEmail(clean(contact.email)) || !/^[A-Z]{2}$/i.test(clean(contact.country))) return json({ error: "Enter a valid email and a two-letter country code." }, 400);
+    if (contact.entity_type === "organization" && !clean(contact.company)) return json({ error: "Enter the registered company name." }, 400);
     if (clean(contact.phone).length < 7 || clean(contact.phone).length > 30) return json({ error: "Enter a valid phone number with country code." }, 400);
 
     const availability = await hostinger("/api/domains/v1/availability", env.HOSTINGER_API_TOKEN, {
