@@ -1,12 +1,6 @@
 import { json, getUser, getCloudflareAccessToken } from "../../_lib/billing.js";
+import { fetchHostingerDomainPrice } from "../../_lib/hostinger-pricing.js";
 
-const TLD_PRICES = {
-  com: { first_year: 27, monthly_after_year: 12 },
-  net: { first_year: 25, monthly_after_year: 12 },
-  org: { first_year: 25, monthly_after_year: 12 },
-  online: { first_year: 15, monthly_after_year: 10 },
-  shop: { first_year: 15, monthly_after_year: 10 }
-};
 const ALLOWED_TLDS = new Set(["pages.dev","com","net","org","online","shop","io","com.ng","ng","co","dev","app","site","store"]);
 const validName = value => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
 
@@ -28,17 +22,19 @@ export async function onRequestPost({ request, env }) {
       const accounts = accountsResult.results || [];
       let available = false, checked = false;
       for (const account of accounts) {
-        try {
-          const { tokens } = await getCloudflareAccessToken(env, user.id, account.account_id);
-          const url = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id) + "/pages/projects/" + encodeURIComponent(name);
-          const response = await fetch(url, { headers: { Authorization: "Bearer " + tokens.access_token } });
-          if (response.ok) { checked = true; available = false; break; }
-          if (response.status === 404) { checked = true; available = true; }
-          else { const d = await response.json().catch(() => ({})); throw new Error(d.errors?.[0]?.message || "Cloudflare availability check failed."); }
+        const { tokens } = await getCloudflareAccessToken(env, user.id, account.account_id);
+        const url = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id) + "/pages/projects/" + encodeURIComponent(name);
+        const response = await fetch(url, { headers: { Authorization: "Bearer " + tokens.access_token } });
+        if (response.ok) { checked = true; available = false; break; }
+        if (response.status === 404) {
+          checked = true; available = true;
           const reserved = await env.DB.prepare("SELECT id FROM managed_domains WHERE project_name=? AND deleted_at IS NULL LIMIT 1").bind(name).first();
           if (reserved) available = false;
-          if (!available) break;
-        } catch (e) { throw e; }
+        } else {
+          const d = await response.json().catch(() => ({}));
+          throw new Error(d.errors?.[0]?.message || "Cloudflare availability check failed.");
+        }
+        if (!available) break;
       }
       results.push({ tld: "pages.dev", domain: name + ".pages.dev", available: checked && available, price: { type: "hosting", note: "DEVPAGES hosting plan applies; this is not a registrar domain." }, checked });
     }
@@ -57,11 +53,14 @@ export async function onRequestPost({ request, env }) {
         const item = items.find(x => String(x.tld || x.extension || x.domain || "").toLowerCase().replace(/^.*\./, "").replace(/^\./, "") === tld || String(x.domain || "").toLowerCase() === name + "." + tld);
         const available = item ? Boolean(item.is_available ?? item.available) : false;
         const premium = Boolean(item?.is_premium ?? item?.premium);
-        results.push({ tld, domain: name + "." + tld, available, premium, price: TLD_PRICES[tld] || { type: "quote", note: "Price to be confirmed" }, checked: Boolean(item) });
+        let price = { type: "quote", note: "Live registrar price unavailable; contact DEVPAGES for a quote." };
+        try { price = await fetchHostingerDomainPrice(env, tld); }
+        catch (error) { price.note = error.message; }
+        results.push({ tld, domain: name + "." + tld, available, premium, price, checked: Boolean(item) });
       }
       if (!items.length) return json({ error: "The registrar returned an unexpected availability response. Please try again." }, 502);
     }
-    return json({ name, results });
+    return json({ name, results, markup_ngn: 5000, exchange_rate: 1500 });
   } catch (error) {
     return json({ error: error.message || "Could not check domain availability." }, 400);
   }
