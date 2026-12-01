@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS partner_notifications (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_phone_normalized
+CREATE INDEX IF NOT EXISTS idx_leads_phone_normalized
   ON leads(phone_normalized) WHERE phone_normalized IS NOT NULL AND phone_normalized <> '';
 CREATE INDEX IF NOT EXISTS idx_leads_publish_status
   ON leads(record_status,status,created_at DESC);
