@@ -39,6 +39,8 @@ async function loadLeads(){
  $("partner-available-leads").innerHTML=leadData.available.map(x=>leadCard(x)).join("")||"<p>No available leads right now.</p>";
  $("partner-my-leads").innerHTML=leadData.mine.map(x=>leadCard(x,true)).join("")||"<p>You have not claimed any leads.</p>";
  $("partner-activity").innerHTML=leadData.activity.map(x=>"<p>"+esc(x.action.replace(/_/g," "))+" · "+esc(x.created_at)+"</p>").join("")||"<p>No activity recorded yet.</p>";
+ const notices=await api("/api/partner/notifications");
+ $("partner-notifications").innerHTML=(notices.notifications||[]).map(n=>"<p>"+esc(n.event_type.replace(/_/g," "))+" · "+esc(n.created_at)+" "+(n.read_at?"":"<b>NEW</b>")+"</p>").join("")||"<p>No new notifications.</p>";
 }
 document.addEventListener("click",async e=>{
  const claim=e.target.closest("[data-claim]"),report=e.target.closest("[data-report]");
