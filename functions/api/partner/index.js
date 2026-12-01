@@ -6,7 +6,7 @@ const FEE_NGN_KOBO = 1500000; // $10 at DEVPAGES' configured planning rate of â‚
 export async function onRequestGet({request,env}) {
   const {user,error}=await partnerUser(request,env);
   if(error)return error;
-  const profile=await env.DB.prepare("SELECT status,fee_status,fee_usd_cents,portfolio_hostname,terms_version,terms_accepted_at,approved_at,created_at FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+  const profile=await env.DB.prepare("SELECT status,fee_status,fee_usd_cents,portfolio_hostname,terms_version,terms_accepted_at,approved_at,created_at,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,admin_granted FROM partner_profiles WHERE user_id=?").bind(user.id).first();
   const invitation=new URL(request.url).searchParams.get("invite");
   return json({user:{id:user.id,email:user.email},profile:profile||null,invite_present:Boolean(invitation)});
 }
@@ -17,6 +17,23 @@ export async function onRequestPost({request,env}) {
   try {
     const body=await request.json();
     const existing=await env.DB.prepare("SELECT * FROM partner_profiles WHERE user_id=?").bind(user.id).first();
+    if(body.action==="sign_agreement") {
+      const fullName=String(body.full_name||"").trim().replace(/\s+/g," ").slice(0,120);
+      const phone=String(body.phone||"").trim().slice(0,40);
+      const location=String(body.location||"").trim().slice(0,120);
+      const signature=String(body.signature||"").trim().replace(/\s+/g," ").slice(0,120);
+      if(fullName.length<3||!phone||location.length<2||signature!==fullName||body.confirmed!==true)
+        return json({error:"Complete your details, type your full legal name as your signature, and confirm the agreement."},400);
+      if(existing) {
+        await env.DB.prepare("UPDATE partner_profiles SET email=?,agreement_full_name=?,agreement_phone=?,agreement_location=?,agreement_signature=?,agreement_version='2026-12-01-v2',agreement_signed_at=CURRENT_TIMESTAMP,terms_version='2026-12-01-v2',terms_accepted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
+          .bind(user.email.toLowerCase(),fullName,phone,location,signature,user.id).run();
+      } else {
+        await env.DB.prepare("INSERT INTO partner_profiles(user_id,email,status,fee_status,fee_usd_cents,agreement_full_name,agreement_phone,agreement_location,agreement_signature,agreement_version,agreement_signed_at,terms_version,terms_accepted_at) VALUES(?,?,'pending','unpaid',1000,?,?,?,?,'2026-12-01-v2',CURRENT_TIMESTAMP,'2026-12-01-v2',CURRENT_TIMESTAMP)")
+          .bind(user.id,user.email.toLowerCase(),fullName,phone,location,signature).run();
+      }
+      await logPartner(env,user,"agreement_signed",{agreement_version:"2026-12-01-v2"},user.id,null,"partner");
+      return json({success:true,agreement_signed:true,signed_at:new Date().toISOString(),message:"Agreement signed and saved to your DEVPAGES account."});
+    }
     if(body.action==="verify") {
       const reference=String(body.reference||"").trim();
       if(!reference||!env.PAYSTACK_SECRET_KEY||!isPaystackKeyAllowed(env))return json({error:"Payment verification is unavailable."},503);
@@ -34,7 +51,7 @@ export async function onRequestPost({request,env}) {
     }
     if(body.action!=="apply")return json({error:"Unsupported action."},400);
     if(existing&&["approved","pending"].includes(existing.status)&&["paid","waived"].includes(existing.fee_status))return json({error:"Your partnership application already exists.",status:existing.status,fee_status:existing.fee_status},409);
-    if(body.terms_accepted!==true||body.terms_version!=="2026-12-01")return json({error:"Please accept the current Partner Developer Agreement."},400);
+    if(!existing?.agreement_signed_at||existing.agreement_version!=="2026-12-01-v2")return json({error:"Please read and sign the current Partner Developer Agreement before applying."},400);
     const portfolio=String(body.portfolio_hostname||"").trim().toLowerCase();
     if(!portfolio||!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(portfolio))return json({error:"Enter your DEVPAGES portfolio hostname."},400);
     const hostedPortfolio=await env.DB.prepare("SELECT id FROM managed_domains WHERE user_id=? AND lower(hostname)=? AND status='active' AND deleted_at IS NULL LIMIT 1").bind(user.id,portfolio).first();
