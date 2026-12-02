@@ -505,7 +505,7 @@ if ($("account-name")) {
       // Secondary account panels load independently; none can keep the
       // account identity or navigation in a permanent loading state.
       void loadDeveloperProfile(user);
-      void Promise.allSettled([loadBillingStatus(user), loadPaymentHistory(user)]);
+      void Promise.allSettled([loadBillingStatus(user), loadPaymentHistory(user), loadMemberDomainOrders(user)]);
     }
   } catch (accountError) {
     console.error("DEVPAGES account initialisation failed:", accountError);
@@ -1453,6 +1453,88 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
     await loadBillingStatus();
   }catch(error){showMessage(error.message,"error");}
   finally{setBusy(button,false);}
+});
+
+
+async function loadMemberDomainOrders(user) {
+  const root = $("member-domain-orders");
+  if (!root) return;
+  const renderState = (title, description, retry = false) => {
+    root.replaceChildren();
+    const state = document.createElement("div");
+    state.className = "billing-state" + (retry ? " billing-state-error" : "");
+    const heading = document.createElement("strong");
+    heading.textContent = title;
+    const copy = document.createElement("p");
+    copy.textContent = description;
+    state.append(heading, copy);
+    if (retry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "billing-refresh-button";
+      button.textContent = "↻ Try again";
+      button.addEventListener("click", () => loadMemberDomainOrders(user));
+      state.append(button);
+    }
+    root.append(state);
+  };
+  renderState("Loading your domain orders", "Checking your saved registration records.");
+  try {
+    const { data } = await getAccountSession();
+    const token = data?.session?.access_token;
+    if (!token) throw new Error("Your sign-in session has expired. Please sign in again.");
+    const { response, payload } = await fetchAccountJson("/api/domain-orders/list", {
+      headers: { Authorization: "Bearer " + token }
+    }, 10000);
+    if (!response.ok) throw new Error(payload.error || "Your domain orders could not be loaded.");
+    const orders = Array.isArray(payload.orders) ? payload.orders : [];
+    root.replaceChildren();
+    if (!orders.length) {
+      renderState("No custom domain orders yet", "Custom domains you purchase through Domain Centre will appear here. DEVPAGES hosting addresses are listed separately under My websites.");
+      return;
+    }
+    for (const order of orders) {
+      const card = document.createElement("article");
+      card.className = "member-domain-order";
+      const main = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = order.domain_name || "Custom domain";
+      const meta = document.createElement("small");
+      const date = new Date(String(order.created_at || "").replace(" ", "T") + (String(order.created_at || "").includes("Z") ? "" : "Z"));
+      meta.textContent = "Ordered " + (Number.isNaN(date.getTime()) ? "date unavailable" : date.toLocaleDateString("en-NG", {day:"numeric",month:"short",year:"numeric"}));
+      main.append(name, meta);
+      const status = document.createElement("span");
+      const registration = String(order.registration_status || "not_started").toLowerCase();
+      const payment = String(order.status || "pending").toLowerCase();
+      status.className = "member-order-status " + (registration === "registered" ? "is-success" : registration === "failed" ? "is-error" : "is-pending");
+      status.textContent = registration === "registered" ? "Registered" :
+        registration === "failed" ? "Needs attention" :
+        ["provider_processing","setup_submitted","processing"].includes(registration) ? "Registration processing" :
+        payment === "paid" ? "Payment confirmed" : "Awaiting payment";
+      card.append(main, status);
+      const details = document.createElement("p");
+      details.textContent = "DNS: " + String(order.dns_status || "not started").replace(/[_-]+/g, " ") +
+        (order.expires_at ? " · Expires " + new Date(order.expires_at).toLocaleDateString("en-NG") : "");
+      card.append(details);
+      root.append(card);
+    }
+  } catch (error) {
+    renderState("Domain orders couldn't load", error?.message || "Check your connection and try again.", true);
+    console.error("DEVPAGES member domain orders failed:", error);
+  }
+}
+
+$("refresh-member-orders")?.addEventListener("click", async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "↻ Refreshing…";
+  try {
+    const { data } = await getAccountSession();
+    await loadMemberDomainOrders(data?.session?.user);
+  } finally {
+    button.disabled = false;
+    button.textContent = "↻ Refresh";
+  }
 });
 
 if (signupForm || loginForm) {
