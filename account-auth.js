@@ -33,6 +33,11 @@ async function getAccountSession() {
   const saved = readSavedAccountSession();
   const savedIsUsable = Boolean(saved?.access_token &&
     (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 30000));
+  // Use a valid persisted JWT immediately; the protected API verifies it on
+  // every request. Only ask the SDK to refresh when the token is near expiry.
+  if (savedIsUsable && (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 60000)) {
+    return { data: { session: saved }, error: null };
+  }
   let result;
   try {
     result = await withTimeout(
