@@ -23,12 +23,23 @@ function readSavedAccountSession() {
   return null;
 }
 async function getAccountSession() {
-  const saved = readSavedAccountSession();
-  if (saved) return { data: { session: saved }, error: null };
-  return await Promise.race([
-    supabase.auth.getSession(),
-    new Promise((_, reject) => setTimeout(() => reject(new Error("Session check timed out. Please reload and sign in again.")), 5000))
-  ]);
+  // Always ask Supabase for the current session so expired access tokens are
+  // refreshed before protected dashboard APIs are called. Reading an old
+  // token directly from localStorage can leave panels loading against a
+  // session that Supabase has already rotated.
+  let timer;
+  try {
+    const result = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Session check timed out. Please reload and sign in again.")), 8000);
+      })
+    ]);
+    if (result.error) throw result.error;
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
@@ -433,7 +444,8 @@ async function loadDeveloperProfile(user) {
   try {
     // Fetch the profile through Supabase REST with the persisted access token.
     // This avoids a Supabase-js query hanging indefinitely on a stalled client request.
-    const session = readSavedAccountSession();
+    const { data: sessionData } = await getAccountSession();
+    const session = sessionData?.session;
     if (!session?.access_token) throw new Error("Your sign-in session is unavailable. Please sign in again.");
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
