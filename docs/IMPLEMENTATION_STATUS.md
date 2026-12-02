@@ -25,8 +25,9 @@
 - [x] Cloudflare Pages Direct Upload pipeline: create/link project, request short-lived upload JWT, check missing assets, upload content-addressed assets and submit deployment manifest.
 - [x] Deployment records track source uploads and asynchronous Cloudflare deployment IDs; customers can refresh status, inspect deployment logs and redeploy saved source.
 - [x] Custom-domain requests are linked to projects and recorded for manual Hostinger registration; customer domain centre and admin DNS/status/expiry management are connected.
+- [x] Cloudflare Pages custom-domain attach and verification refresh are integrated; DNS validation/verification instructions are stored against each domain.
 - [x] Domain renewals remain manual as approved.
-- [x] Supabase Edge Function `platform-api` deployed at version 8 with Phase 2 endpoints.
+- [x] Supabase Edge Function `platform-api` deployed at version 9 with Phase 2 endpoints.
 - [ ] Configure Cloudflare Pages and GitHub OAuth secrets in Supabase before provider-dependent live flows can operate.
 - [ ] Complete integrated customer/browser tests during the final acceptance phase; no test customer website has been deployed.
 
