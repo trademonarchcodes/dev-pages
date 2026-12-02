@@ -199,4 +199,28 @@
     }).finally(function(){ clearTimeout(timer); });
   })();
 })();
-</script><script type="module" src="/account-auth.js?v=zero-empty-states-20261202-6"></script><script type="module" src="/partner-dashboard.js?v=20261202-2"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
+</script><script>
+/* Safety net: a dashboard script/API failure must never leave domain orders spinning forever. */
+(function () {
+  var panel = document.getElementById("member-domain-orders");
+  if (!panel || !panel.querySelector(".billing-loader")) return;
+  window.setTimeout(function () {
+    if (!panel.isConnected || !panel.querySelector(".billing-loader")) return;
+    panel.replaceChildren();
+    var state = document.createElement("div");
+    state.className = "billing-state billing-state-error";
+    var heading = document.createElement("strong");
+    heading.textContent = "Domain orders are taking too long to load";
+    var copy = document.createElement("p");
+    copy.textContent = "Your account has not been changed. Refresh this page to retry loading your saved domain orders.";
+    var retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "billing-refresh-button";
+    retry.textContent = "↻ Reload and try again";
+    retry.addEventListener("click", function () { location.reload(); });
+    state.append(heading, copy, retry);
+    panel.append(state);
+  }, 15000);
+})();
+</script>
+<script type="module" src="/account-auth.js?v=domain-orders-timeout-20261202-1"></script><script type="module" src="/partner-dashboard.js?v=20261202-2"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
