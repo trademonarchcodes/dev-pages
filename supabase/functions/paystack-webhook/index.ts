@@ -106,9 +106,13 @@ Deno.serve(async (req: Request) => {
         }
       }
     } else if (eventType.startsWith("refund.") && reference) {
-      const status = eventType === "refund.processed" ? "succeeded" :
-        eventType === "refund.failed" ? "failed" : "pending";
-      await privateDb.from("refunds").update({ status }).eq("provider_reference",reference);
+      if(eventType === "refund.processed") {
+        const {error}=await privateDb.rpc("process_paystack_refund",{p_reference:reference});
+        if(error)return reply({error:"Refund ledger processing failed: "+error.message},500);
+      } else {
+        const status = eventType === "refund.failed" ? "failed" : "pending";
+        await privateDb.from("refunds").update({ status }).eq("provider_reference",reference);
+      }
     }
 
     await privateDb.from("payment_webhook_events").update({ processed_at: new Date().toISOString() })
