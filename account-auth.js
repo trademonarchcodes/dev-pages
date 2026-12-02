@@ -142,35 +142,94 @@ function loadSupabaseScript(src) {
     document.head.appendChild(script);
   });
 }
-try {
-  await loadSupabaseScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
-} catch (primaryLoadError) {
-  try {
-    await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
-  } catch (fallbackLoadError) {
-    const loginMessage = document.getElementById("auth-message");
-    const dashboardShell = document.getElementById("private-dashboard");
-    // Keep the existing dashboard design visible if the external auth SDK is unavailable.
-    // Private data remains protected by the authenticated API endpoints.
-    if (dashboardShell) dashboardShell.hidden = false;
-    const accountStatus = document.getElementById("account-status");
-    const accountEmail = document.getElementById("account-email");
-    if (accountStatus) accountStatus.textContent = "Sign-in service unavailable · saved account shown above if available";
-    if (accountEmail && accountEmail.textContent === "Loading your account details…") accountEmail.textContent = "Could not connect to the sign-in service. Check your connection and retry.";
-    if (loginMessage) {
-      loginMessage.textContent = "The account page loaded, but the Supabase sign-in library could not be reached. Your saved account has not been changed. Check your connection and reload.";
-      loginMessage.className = "auth-message show error";
-    }
-    throw fallbackLoadError;
+// Load Supabase JS only when an auth/storage feature actually needs it.
+// The member dashboard can authenticate its data requests immediately with the
+// already-persisted JWT; a slow third-party CDN must not block the whole page.
+let supabaseSdkPromise = null;
+async function ensureSupabaseClient() {
+  if (activeSupabaseClient) return activeSupabaseClient;
+  if (!supabaseSdkPromise) {
+    supabaseSdkPromise = (async () => {
+      try {
+        await loadSupabaseScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
+      } catch (primaryLoadError) {
+        await loadSupabaseScript("https://unpkg.com/@supabase/supabase-js@2.102.0/dist/umd/supabase.js");
+      }
+      createClient = window.supabase.createClient;
+      activeSupabaseClient = createClient(
+        "https://xkkczzhjffocfywjlukr.supabase.co",
+        "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
+        { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
+      );
+      return activeSupabaseClient;
+    })().catch(error => {
+      supabaseSdkPromise = null;
+      throw error;
+    });
   }
+  return supabaseSdkPromise;
 }
-createClient = window.supabase.createClient;
 
-const supabase = activeSupabaseClient = createClient(
-  "https://xkkczzhjffocfywjlukr.supabase.co",
-  "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
-  { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
-);
+function lazySupabaseQuery(table) {
+  const operations = [];
+  let proxy;
+  const run = async () => {
+    const client = await ensureSupabaseClient();
+    let query = client.from(table);
+    for (const [method, args] of operations) query = query[method](...args);
+    return query;
+  };
+  proxy = new Proxy(function () {}, {
+    get(_target, property) {
+      if (property === "then") return (resolve, reject) => run().then(resolve, reject);
+      if (property === "catch") return reject => run().catch(reject);
+      if (property === "finally") return callback => run().finally(callback);
+      return (...args) => { operations.push([property, args]); return proxy; };
+    }
+  });
+  return proxy;
+}
+
+const supabase = {
+  auth: new Proxy({}, {
+    get(_target, method) {
+      return async (...args) => {
+        // Fast path: the member dashboard only needs the saved session to call
+        // its authenticated Pages Functions. Avoid any CDN dependency here.
+        if (method === "getSession") {
+          const saved = readSavedAccountSession();
+          const usable = Boolean(saved?.access_token &&
+            (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 30000));
+          if (usable && (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 60000)) {
+            return { data: { session: saved }, error: null };
+          }
+        }
+        if (method === "getUser") {
+          const saved = readSavedAccountSession();
+          if (saved?.user && saved.access_token &&
+              (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 30000)) {
+            return { data: { user: saved.user }, error: null };
+          }
+        }
+        const client = await ensureSupabaseClient();
+        return client.auth[method](...args);
+      };
+    }
+  }),
+  from(table) { return lazySupabaseQuery(table); },
+  storage: {
+    from(bucket) {
+      return {
+        upload: async (...args) => (await ensureSupabaseClient()).storage.from(bucket).upload(...args),
+        remove: async (...args) => (await ensureSupabaseClient()).storage.from(bucket).remove(...args),
+        getPublicUrl: (...args) => {
+          if (!activeSupabaseClient) throw new Error("Avatar storage is not ready yet. Please try again.");
+          return activeSupabaseClient.storage.from(bucket).getPublicUrl(...args);
+        }
+      };
+    }
+  }
+};
 
 
 const message = $("auth-message");
