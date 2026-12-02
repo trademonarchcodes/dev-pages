@@ -422,6 +422,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         await privateDb.from("orders").update({status:"refunded"}).eq("id",payment.order_id).eq("is_test",true);
         const {data:subscription}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("order_id",payment.order_id).maybeSingle();
         if(subscription){await privateDb.from("hosting_subscriptions").update({status:"cancelled",cancelled_at:new Date().toISOString()}).eq("id",subscription.id);if(subscription.project_id)await db.from("website_projects").update({status:"suspended"}).eq("id",subscription.project_id).eq("owner_id",(await privateDb.from("orders").select("customer_id").eq("id",payment.order_id).maybeSingle()).data?.customer_id);}
+      }else{
+        await privateDb.from("orders").update({status:"partially_refunded"}).eq("id",payment.order_id).eq("is_test",true);
       }
       await audit("billing.test_refund_settled","refund",refund.id,{payment_id:payment.id,amount_minor:amount,currency:payment.currency});
       return json({ok:true,refund,simulated:true});
