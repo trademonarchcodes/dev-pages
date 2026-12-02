@@ -517,6 +517,57 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true });
   }
 
+  if (action === "apply-developer-partner") {
+    if(!userId||isAdmin||isDeveloper)return json({error:"This application is for signed-in member accounts that are not already Developer Partners."},403);
+    const currency=String(input.currency||"NGN").toUpperCase();
+    if(!["NGN","USD"].includes(currency)||!enabledCurrencies.includes(currency))return json({error:"That payment currency is not currently enabled. Please choose NGN or contact support."},400);
+    const amount=currency==="NGN"?1600000:1100;
+    const {data:existing}=await privateDb.from("developer_partner_applications").select("id,status,checkout_url,provider_reference").eq("user_id",userId).in("status",["pending","paid"]).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if(existing?.status==="paid")return json({error:"Your application payment is already confirmed and is awaiting activation."},409);
+    if(existing?.status==="pending"&&existing.checkout_url)return json({ok:true,authorization_url:existing.checkout_url,reference:existing.provider_reference,currency,amount_minor:amount,reused:true});
+    const reference="DVPARTNER"+crypto.randomUUID().replaceAll("-","").slice(0,24);
+    const {data:application,error:insertError}=await privateDb.from("developer_partner_applications").insert({user_id:userId,email,currency,amount_minor:amount,status:"pending",provider_reference:reference}).select("id").single();
+    if(insertError)return json({error:"Could not create your application."},500);
+    const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"");
+    try{
+      const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({email,amount,currency,reference,callback_url:appUrl+"/?partner_payment="+encodeURIComponent(reference),metadata:{platform:"DEVPAGES",purpose:"developer_partner_application",application_id:application.id,user_id:userId}})});
+      const {error:saveError}=await privateDb.from("developer_partner_applications").update({checkout_url:checkout.authorization_url}).eq("id",application.id);
+      if(saveError)throw new Error("Could not save payment checkout.");
+      await audit("developer.partner_application_started","developer_partner_application",application.id,{currency,amount_minor:amount});
+      return json({ok:true,application_id:application.id,authorization_url:checkout.authorization_url,reference,currency,amount_minor:amount});
+    }catch(error){
+      await privateDb.from("developer_partner_applications").update({status:"rejected"}).eq("id",application.id);
+      return json({error:error instanceof Error?error.message:"Could not initialize payment."},502);
+    }
+  }
+
+  if (action === "verify-developer-partner-payment") {
+    if(!userId)return json({error:"Sign in to verify your payment."},401);
+    const reference=String(input.reference||"");
+    if(!reference||reference.length>120)return json({error:"Payment reference is required."},400);
+    const {data:application,error}=await privateDb.from("developer_partner_applications").select("*").eq("provider_reference",reference).maybeSingle();
+    if(error||!application)return json({error:"Application payment not found."},404);
+    if(application.user_id!==userId&&!isAdmin)return json({error:"This application belongs to another account."},403);
+    if(["paid","approved"].includes(application.status))return json({ok:true,status:application.status,role:"developer"});
+    try{
+      const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference));
+      if(verified.status!=="success"||Number(verified.amount)!==Number(application.amount_minor)||verified.currency!==application.currency)return json({error:"Payment verification did not match the required amount and currency."},409);
+      const {data:updated,error:updateError}=await privateDb.from("developer_partner_applications").update({status:"paid",paid_at:new Date().toISOString()}).eq("id",application.id).eq("status","pending").select("id").maybeSingle();
+      if(updateError)return json({error:"Payment verified but application could not be updated."},500);
+      if(!updated){
+        const {data:latest}=await privateDb.from("developer_partner_applications").select("status").eq("id",application.id).maybeSingle();
+        if(!latest||!["paid","approved"].includes(latest.status))return json({error:"Application status changed during verification. Contact support."},409);
+      }
+      const {error:roleError}=await db.from("user_roles").upsert({user_id:application.user_id,role:"developer",granted_by:application.user_id},{onConflict:"user_id,role"});
+      if(roleError)return json({error:"Payment is confirmed, but partner activation needs administrator attention."},500);
+      const {data:profile}=await db.from("profiles").select("full_name,email").eq("id",application.user_id).maybeSingle();
+      await privateDb.from("partner_profiles").upsert({id:application.user_id,display_name:profile?.full_name||application.email.split("@")[0],contact_email:application.email},{onConflict:"id"});
+      await privateDb.from("developer_partner_applications").update({status:"approved",approved_at:new Date().toISOString()}).eq("id",application.id);
+      await audit("developer.partner_application_paid_and_approved","developer_partner_application",application.id,{currency:application.currency,amount_minor:application.amount_minor});
+      return json({ok:true,status:"approved",role:"developer"});
+    }catch(error){return json({error:error instanceof Error?error.message:"Could not verify payment."},502);}
+  }
+
   if (action === "create-developer-invitation") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const inviteEmail = String(input.email || "").trim().toLowerCase();
@@ -531,7 +582,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }).select("id").single();
     if (error) return json({ error: error.message }, 400);
     await audit("developer.invitation_created","developer_invitation",data.id,{email:inviteEmail});
-    return json({ invitation_id:data.id, token, expires_at:expires, note:"Share this one-time token securely. Email delivery is not configured." });
+    return json({ invitation_id:data.id, token, invitation_url:(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\\/$/,"")+"/?invite="+encodeURIComponent(token), expires_at:expires, note:"Share this email-bound, one-time invitation link securely. Email delivery is not configured." });
   }
 
   if (action === "accept-developer-invitation") {
