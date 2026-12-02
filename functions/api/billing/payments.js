@@ -13,7 +13,7 @@ export async function onRequestGet({ request, env }) {
   const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return json({ error: "Please sign in." }, 401);
   if (!env.DB) return json({ error: "Payment history database is not configured." }, 503);
-  const supabaseUrl = env.SUPABASE_URL || "${url}";
+  const supabaseUrl = env.SUPABASE_URL || "https://xkkczzhjffocfywjlukr.supabase.co";
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
   try {
