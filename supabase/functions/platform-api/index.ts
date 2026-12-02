@@ -1,4 +1,6 @@
 import { withSupabase } from "npm:@supabase/server@1.10.0";
+import { Unzip, UnzipInflate, UnzipPassThrough } from "npm:fflate@0.8.2";
+import md5 from "npm:js-md5@0.8.3";
 
 type Context = {
   supabase: any;
@@ -9,7 +11,79 @@ type Context = {
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
+
+const safeZipPath = (name: string) => {
+  if (!name || name.length > 240 || name.includes("\\\\") || name.includes("\\0") || name.startsWith("/") || /^[a-zA-Z]:/.test(name)) return false;
+  const parts = name.split("/");
+  return parts.every((part) => part !== ".." && part !== "." && part.length > 0) &&
+    !parts.some((part) => part === ".git" || part === "node_modules" || /^\.env($|\.)/i.test(part));
+};
+
+const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
+  const output: Array<{ path: string; bytes: Uint8Array }> = [];
+  let opened = 0, completed = 0, totalBytes = 0, failed = false;
+  const finish = () => {
+    if (failed) return;
+    if (!opened || completed !== opened) { failed = true; reject(new Error("ZIP archive is empty or incomplete")); return; }
+    if (!output.some((f) => f.path.toLowerCase() === "index.html")) { failed = true; reject(new Error("ZIP must contain index.html at its root")); return; }
+    resolve(output);
+  };
+  const unzip = new Unzip((file) => {
+    opened++;
+    const path = file.name;
+    const isDirectory = path.endsWith("/");
+    if (!isDirectory && !safeZipPath(path)) { failed = true; reject(new Error("ZIP contains an unsafe or unsupported file path")); return; }
+    const chunks: Uint8Array[] = [];
+    let fileBytes = 0;
+    file.ondata = (error, chunk, final) => {
+      if (failed) return;
+      if (error) { failed = true; reject(error); return; }
+      if (!isDirectory && chunk?.length) {
+        fileBytes += chunk.length;
+        totalBytes += chunk.length;
+        if (fileBytes > 15 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024 || opened > 2000) {
+          failed = true; reject(new Error("ZIP exceeds the safe extraction limits")); return;
+        }
+        chunks.push(chunk);
+      }
+      if (final) {
+        if (!isDirectory) {
+          const bytes = new Uint8Array(fileBytes);
+          let offset = 0;
+          for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
+          output.push({ path, bytes });
+        }
+        completed++;
+        if (completed === opened) finish();
+      }
+    };
+    file.start();
+  });
+  unzip.register(UnzipInflate);
+  unzip.register(UnzipPassThrough);
+  try { unzip.push(archive, true); } catch (error) { failed = true; reject(error); return; }
+  queueMicrotask(() => { if (!failed && completed === opened) finish(); });
+});
+
+const contentTypeFor = (path: string) => {
+  const ext = path.split(".").pop()?.toLowerCase() || "";
+  const types: Record<string, string> = {
+    html:"text/html; charset=utf-8", css:"text/css; charset=utf-8", js:"text/javascript; charset=utf-8",
+    mjs:"text/javascript; charset=utf-8", json:"application/json", svg:"image/svg+xml", png:"image/png",
+    jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp", gif:"image/gif", ico:"image/x-icon",
+    txt:"text/plain; charset=utf-8", xml:"application/xml", pdf:"application/pdf", woff:"font/woff",
+    woff2:"font/woff2", ttf:"font/ttf", otf:"font/otf", mp4:"video/mp4", mp3:"audio/mpeg",
+    webm:"video/webm", avif:"image/avif", wasm:"application/wasm"
+  };
+  return types[ext] || "application/octet-stream";
+};
+
+const base64Bytes = (bytes: Uint8Array) => {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x6000) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x6000, bytes.length)));
+  return btoa(binary);
+};
+\nconst handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const userId = ctx.userClaims?.sub;
   const email = String(ctx.userClaims?.email || "").toLowerCase();
@@ -200,6 +274,101 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ok:true,lead:data});
   }
 
+
+
+  if (action === "deploy-website") {
+    const projectId = String(input.project_id || "");
+    const uploadId = String(input.upload_id || "");
+    if (!projectId || !uploadId) return json({ error: "Project and ZIP upload are required" }, 400);
+    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to Supabase Edge Function secrets." }, 503);
+
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id,name,slug,cloudflare_project_id,pages_url")
+      .eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(project.slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(project.slug))
+      return json({ error: "This .pages.dev address is invalid or reserved" }, 400);
+
+    const { data: upload, error: uploadError } = await privateDb.from("website_uploads")
+      .select("id,project_id,uploaded_by,storage_path,original_filename,file_size_bytes,status")
+      .eq("id", uploadId).eq("project_id", projectId).eq("uploaded_by", userId).maybeSingle();
+    if (uploadError || !upload || upload.status !== "uploaded") return json({ error: "Registered ZIP upload not found or already processed" }, 404);
+
+    const { data: active } = await privateDb.from("deployments").select("id")
+      .eq("project_id", projectId).in("status", ["queued","uploading","building"]).limit(1).maybeSingle();
+    if (active) return json({ error: "A deployment is already running for this website" }, 409);
+
+    const { data: deployment, error: deploymentError } = await privateDb.from("deployments")
+      .insert({ project_id: projectId, status: "uploading", started_at: new Date().toISOString() })
+      .select("id").single();
+    if (deploymentError || !deployment) return json({ error: deploymentError?.message || "Could not start deployment" }, 500);
+
+    const cf = async (path: string, method: string, body?: unknown) => {
+      const response = await fetch("https://api.cloudflare.com/client/v4" + path, {
+        method, headers: { Authorization: "Bearer " + apiToken, ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }) },
+        body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.success === false) throw new Error((payload.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed (" + response.status + ")");
+      return payload.result;
+    };
+
+    try {
+      const { data: archive, error: storageError } = await db.storage.from("website-source-archives").download(upload.storage_path);
+      if (storageError || !archive) throw new Error("Could not retrieve the private ZIP archive");
+      if (archive.size > 52428800) throw new Error("ZIP archive exceeds 50 MB");
+      const files = await unzipWebsite(new Uint8Array(await archive.arrayBuffer()));
+      const manifest: Record<string,string> = {};
+      const assets: Array<{ key:string; value:string; metadata:{contentType:string}; base64:boolean }> = [];
+      for (const file of files) {
+        const hash = String(md5(file.bytes));
+        manifest[file.path] = hash;
+        assets.push({ key:hash, value:base64Bytes(file.bytes), metadata:{contentType:contentTypeFor(file.path)}, base64:true });
+      }
+
+      let cfProject: any;
+      try {
+        cfProject = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug, "GET");
+      } catch {
+        cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: "main" });
+      }
+
+      const hashes = [...new Set(assets.map((asset) => asset.key))];
+      const missing = await cf("/pages/assets/check-missing", "POST", { hashes });
+      const missingSet = new Set(Array.isArray(missing) ? missing : []);
+      const toUpload = assets.filter((asset) => missingSet.has(asset.key));
+      for (let i = 0; i < toUpload.length; i += 20) {
+        await cf("/pages/assets/upload", "POST", toUpload.slice(i, i + 20));
+      }
+
+      const form = new FormData();
+      form.append("manifest", JSON.stringify(manifest));
+      form.append("branch", "main");
+      const deployed = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments", "POST", form);
+      const pagesUrl = String(cfProject.subdomain ? "https://" + cfProject.subdomain + ".pages.dev" : "https://" + project.slug + ".pages.dev");
+      const deploymentUrl = String(deployed.url || pagesUrl);
+      const { error: saveError } = await db.from("website_projects").update({
+        cloudflare_project_id: cfProject.id || project.cloudflare_project_id, pages_url: pagesUrl
+      }).eq("id", projectId).eq("owner_id", userId);
+      if (saveError) throw new Error("Deployment succeeded but project metadata could not be saved: " + saveError.message);
+      await privateDb.from("deployments").update({
+        provider_deployment_id: deployed.id || null, status: "success", deployment_url: deploymentUrl,
+        completed_at: new Date().toISOString(), error_summary: null
+      }).eq("id", deployment.id);
+      await privateDb.from("website_uploads").update({ status: "deployed" }).eq("id", upload.id);
+      await audit("website.deployed", "website_project", projectId, { deployment_id: deployment.id, pages_url: pagesUrl });
+      return json({ ok: true, deployment_id: deployment.id, pages_url: pagesUrl, deployment_url: deploymentUrl, files: files.length });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Deployment failed";
+      await privateDb.from("deployments").update({
+        status: "failed", error_summary: message.slice(0, 1000), completed_at: new Date().toISOString()
+      }).eq("id", deployment.id);
+      await privateDb.from("deployment_logs").insert({ deployment_id: deployment.id, severity: "error", message: message.slice(0, 1000) });
+      return json({ error: message }, 502);
+    }
+  }
 
   if (action === "register-website-upload") {
     const projectId=String(input.project_id||"");
