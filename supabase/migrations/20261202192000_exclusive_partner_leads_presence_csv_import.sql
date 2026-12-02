@@ -4,7 +4,7 @@ alter table private.partner_leads add column if not exists claimed_at timestampt
 alter table private.partner_leads add column if not exists dedupe_key text;
 alter table private.partner_leads add column if not exists imported_by uuid references auth.users(id);
 alter table private.partner_leads add column if not exists source text not null default 'manual';
-create unique index if not exists partner_leads_dedupe_key_uidx on private.partner_leads(dedupe_key);
+create unique index if not exists partner_leads_dedupe_key_uidx on private.partner_leads(dedupe_key) where dedupe_key is not null;
 create index if not exists partner_leads_available_idx on private.partner_leads(created_at desc) where partner_id is null;
 create index if not exists partner_leads_owner_idx on private.partner_leads(partner_id,created_at desc);
 create table if not exists private.member_presence (
