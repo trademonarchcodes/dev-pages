@@ -308,6 +308,41 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({subscriptions:(subscriptions||[]).map((x:any)=>({...x,plan:(plans||[]).find((p:any)=>p.id===x.plan_id)||null,project:(projects||[]).find((p:any)=>p.id===x.project_id)||null}))});
   }
 
+  if (action === "admin-list-financial-accounts") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const {data,error}=await privateDb.from("financial_accounts").select("id,code,name,currency,account_type,active").eq("active",true).order("currency").order("code");
+    if(error)return json({error:"Could not load financial accounts."},500);
+    return json({accounts:data||[]});
+  }
+
+  if (action === "admin-create-ledger-adjustment") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const debitId=String(input.debit_account_id||"");
+    const creditId=String(input.credit_account_id||"");
+    const amount=Number(input.amount_minor);
+    const description=String(input.description||"").trim().slice(0,240);
+    if(!debitId||!creditId||debitId===creditId||!Number.isSafeInteger(amount)||amount<=0||!description)
+      return json({error:"Choose two different accounts and enter a positive amount and description."},400);
+    const {data:accounts,error:accountError}=await privateDb.from("financial_accounts").select("id,code,currency,account_type").in("id",[debitId,creditId]).eq("active",true);
+    if(accountError||!accounts||accounts.length!==2)return json({error:"One or both ledger accounts are unavailable."},404);
+    const debit=accounts.find((a:any)=>a.id===debitId),credit=accounts.find((a:any)=>a.id===creditId);
+    if(!debit||!credit||debit.currency!==credit.currency)return json({error:"Both ledger accounts must use the same currency."},400);
+    const reference="admin-adjustment:"+crypto.randomUUID();
+    const {data:entry,error:entryError}=await privateDb.from("journal_entries").insert({
+      reference,description,currency:debit.currency,status:"draft",source_type:"adjustment",created_by:userId
+    }).select("id").single();
+    if(entryError||!entry)return json({error:"Could not create the journal entry."},500);
+    const {error:lineError}=await privateDb.from("journal_lines").insert([
+      {journal_entry_id:entry.id,account_id:debitId,side:"debit",amount_minor:amount,currency:debit.currency},
+      {journal_entry_id:entry.id,account_id:creditId,side:"credit",amount_minor:amount,currency:debit.currency}
+    ]);
+    if(lineError){await privateDb.from("journal_entries").delete().eq("id",entry.id);return json({error:"Could not add balanced journal lines: "+lineError.message},500);}
+    const {error:postError}=await privateDb.from("journal_entries").update({status:"posted",posted_at:new Date().toISOString()}).eq("id",entry.id);
+    if(postError){await privateDb.from("journal_lines").delete().eq("journal_entry_id",entry.id);await privateDb.from("journal_entries").delete().eq("id",entry.id);return json({error:"Journal entry could not be posted: "+postError.message},500);}
+    await audit("finance.manual_adjustment_posted","journal_entry",entry.id,{reference,amount_minor:amount,currency:debit.currency,debit_account:debit.code,credit_account:credit.code});
+    return json({ok:true,journal_entry_id:entry.id,reference,currency:debit.currency,amount_minor:amount});
+  }
+
   if (action === "admin-list-billing") {
     if(!isAdmin)return json({error:"Administrator access required."},403);
     const [orders,payments,subscriptions,refunds,entries]=await Promise.all([
