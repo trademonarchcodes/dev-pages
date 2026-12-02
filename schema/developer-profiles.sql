@@ -12,6 +12,9 @@ create table if not exists public.developer_profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Add the avatar field before granting column-level update access below.
+alter table public.developer_profiles add column if not exists avatar_url text;
+
 alter table public.developer_profiles enable row level security;
 grant select on public.developer_profiles to anon, authenticated;
 grant update (display_name, bio, website_url, show_credit, avatar_url) on public.developer_profiles to authenticated;
@@ -68,8 +71,7 @@ from auth.users u
 on conflict (id) do nothing;
 
 
--- Public developer profile picture/logo.
-alter table public.developer_profiles add column if not exists avatar_url text;
+-- Public developer profile picture/logo (column created above before the grants).
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('developer-avatars', 'developer-avatars', true, 2097152, array['image/jpeg','image/png','image/webp'])
