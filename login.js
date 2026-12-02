@@ -42,14 +42,29 @@
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.msg || result.message || result.error_description || result.error || "Sign-in failed.");
       if (!result.access_token || !result.refresh_token || !result.user) throw new Error("The authentication service returned an incomplete session. Please try again.");
-      localStorage.setItem(storageKey, JSON.stringify({
+      const savedSession = {
         access_token: result.access_token,
         token_type: result.token_type || "bearer",
         expires_in: result.expires_in,
         expires_at: result.expires_at || Math.floor(Date.now() / 1000) + Number(result.expires_in || 3600),
         refresh_token: result.refresh_token,
         user: result.user
-      }));
+      };
+      const serializedSession = JSON.stringify(savedSession);
+      // Keep a second same-origin copy for mobile browsers where one storage
+      // area may be unavailable or cleared independently.
+      let sessionPersisted = false;
+      for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
+        try {
+          getStorage().setItem(storageKey, serializedSession);
+          sessionPersisted = true;
+        } catch (storageError) {
+          console.warn("DEVPAGES could not use one browser storage area.", storageError);
+        }
+      }
+      if (!sessionPersisted) {
+        throw new Error("Your browser is blocking secure sign-in storage. Enable site storage for DEVPAGES and try again.");
+      }
       // Partner Developer Programme is paused. Member sign-in must not
       // depend on that API or redirect members away from their workspace.
       location.replace("/account.html");
