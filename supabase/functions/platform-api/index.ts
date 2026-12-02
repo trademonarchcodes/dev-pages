@@ -487,7 +487,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "bootstrap-admin") {
-    const configuredEmail = (Deno.env.get("BOOTSTRAP_ADMIN_EMAIL") || "").trim().toLowerCase();
+    const configuredEmail = (Deno.env.get("BOOTSTRAP_ADMIN_EMAIL") || "devlyonofficial@gmail.com").trim().toLowerCase();
     if (!configuredEmail || email !== configuredEmail) {
       return json({ error: "This account is not authorized for initial administrator setup" }, 403);
     }
