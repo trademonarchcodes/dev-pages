@@ -5,7 +5,7 @@ type Page="home"|"addresses"|"pricing"|"login"|"signup"|"reset"|"customer"|"deve
 const plans=[["Starter","₦3,500","$3","1 project · SSL · deployment history"],["Growth","₦8,500","$8","3 projects · managed domain · billing"],["Business","₦18,000","$18","10 projects · team access · priority support"]];
 const parseLeadCsv=(text:string)=>{
  const rows:string[][]=[];let row:string[]=[],cell="",quoted=false;
- for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(ch===','&&!quoted){row.push(cell.trim());cell="";}else if((ch==='\\n'||ch==='\\r')&&!quoted){if(ch==='\\r'&&text[i+1]==='\\n')i++;row.push(cell.trim());if(row.some(Boolean))rows.push(row);row=[];cell="";}else cell+=ch;}
+ for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(ch===','&&!quoted){row.push(cell.trim());cell="";}else if((ch.charCodeAt(0)===10||ch.charCodeAt(0)===13)&&!quoted){if(ch.charCodeAt(0)===13&&text[i+1]?.charCodeAt(0)===10)i++;row.push(cell.trim());if(row.some(Boolean))rows.push(row);row=[];cell="";}else cell+=ch;}
  row.push(cell.trim());if(row.some(Boolean))rows.push(row);
  if(rows.length<2)return [];
  const headers=rows[0].map(x=>x.toLowerCase().replace(/[^a-z0-9]+/g,"_"));
