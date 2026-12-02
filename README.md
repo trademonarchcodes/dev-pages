@@ -29,16 +29,16 @@ Set the Paystack dashboard webhook URL to `https://xkkczzhjffocfywjlukr.supabase
 Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` belong in the browser `.env`.
 
 ## Approved operating rules
-- Public customer registration; developers invited by admins only. One account can hold multiple roles.
+- Public customer registration; Developer Partners are invited by administrators. There is one Developer Partner role, not separate developer and partner roles. Legacy partner-role accounts are migrated to developer.
 - Cloudflare Pages only; GitHub repository connection and ZIP upload. ZIP first, followed by individual-file updates.
 - DEVPAGES centrally manages `.pages.dev` addresses. Hostinger is the external registrar workflow; domain registration and renewals are manual. Cloudflare Pages custom-domain attachment and DNS verification are managed from the DEVPAGES domain centre.
 - Hosting billing is monthly or annual. Seven-day grace period after failed payment, then suspend while preserving website data; restore after payment.
 - NGN and USD supported separately. One currency per order, with no silent conversion. Paystack is intended, subject to account capability verification.
-- Clients pay developers directly. Developers record client payments and remit the agreed percentage or fixed amount under their agreement; administrators confirm receipt. No commissions or payout-request system.
+- Clients pay Developer Partners directly. Developer Partners use DEVPAGES to receive leads, register prospects, record client/project activity and client payments, then remit the agreed percentage or fixed amount under their agreement; administrators confirm receipt. Domain purchases for those client projects should be routed through DEVPAGES. No commissions or payout-request system.
 - Public/private PostgreSQL schemas, RLS, private server-side operations, admin-controlled pricing snapshots and an immutable double-entry ledger.
-- Customer support through WhatsApp and email.
+- Customer and Developer Partner support through WhatsApp +2349135424851 and devlyonofficial@gmail.com.
 
 ## Current state
-See [implementation status](docs/IMPLEMENTATION_STATUS.md), [Phase 3 operations and provider setup](docs/PHASE3_OPERATIONS.md), and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phases 1–3 implementation is complete: core identity and roles, website projects and hosting deployment, Paystack checkout/webhooks, subscriptions and grace-period handling, developer remittances, partner leads and the immutable financial ledger. Paystack credentials, merchant currency verification and the daily billing schedule still need secure configuration; full integrated acceptance testing remains scheduled for Phase 5.
+See [implementation status](docs/IMPLEMENTATION_STATUS.md), [Phase 3 operations and provider setup](docs/PHASE3_OPERATIONS.md), and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phases 1–3 implementation is complete. Phase 4 dashboard work is in progress: customer and admin workspaces, the unified Developer Partner workspace, assigned client projects, lead pipeline, unread notifications and support contacts are implemented; final responsive polish and Phase 5 integrated acceptance testing remain. Paystack credentials, merchant currency verification and the daily billing schedule still need secure configuration; full integrated acceptance testing remains scheduled for Phase 5.
 
 The `main` branch is the working implementation branch. The connected Cloudflare Pages project is configured for automatic production builds from `main`, so commits can trigger that integration. Do not treat this as a separate manual release. Customer site deployments, Hostinger registrations and live payments are not initiated by code changes.
