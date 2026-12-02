@@ -273,7 +273,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if(existing)return json({error:"This website already has a hosting subscription. Use its renewal action instead."},409);
     }
     const orderNumber="DVP-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
-    const {data:order,error:orderError}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency:plan.currency,subtotal_minor:plan.amount_minor,total_minor:plan.amount_minor,status:"pending"}).select("id,order_number").single();
+    const {data:order,error:orderError}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency:plan.currency,subtotal_minor:plan.amount_minor,total_minor:plan.amount_minor,status:"pending",is_test:isTestAccount}).select("id,order_number").single();
     if(orderError||!order)return json({error:"Could not create the hosting order."},500);
     const {error:itemError}=await privateDb.from("order_items").insert({order_id:order.id,description_snapshot:plan.name+" ("+plan.interval+" hosting)",quantity:1,unit_amount_minor:plan.amount_minor,total_amount_minor:plan.amount_minor,price_snapshot:{plan_id:plan.id,code:plan.code,name:plan.name,interval:plan.interval,currency:plan.currency,amount_minor:plan.amount_minor}});
     if(itemError){await privateDb.from("orders").delete().eq("id",order.id);return json({error:"Could not save the order price snapshot."},500);}
@@ -398,7 +398,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:lines}=entryIds.length?await privateDb.from("journal_lines").select("journal_entry_id,account_id,side,amount_minor,currency").in("journal_entry_id",entryIds):{data:[]};
     const accountIds=[...new Set((lines||[]).map((x:any)=>x.account_id))];
     const {data:accounts}=accountIds.length?await privateDb.from("financial_accounts").select("id,code,name").in("id",accountIds):{data:[]};
-    return json({orders:orders.data||[],payments:(payments.data||[]).map((p:any)=>{const {is_test,...display}=p;return {...display,provider:is_test?"paystack":p.provider};}),subscriptions:subscriptions.data||[],refunds:refunds.data||[],ledger:(entries.data||[]).map((x:any)=>({...x,lines:(lines||[]).filter((l:any)=>l.journal_entry_id===x.id).map((l:any)=>({...l,account:(accounts||[]).find((a:any)=>a.id===l.account_id)||null}))}))});
+    return json({orders:(orders.data||[]).map((o:any)=>{const {is_test,...display}=o;return display;}),payments:(payments.data||[]).map((p:any)=>{const {is_test,...display}=p;return {...display,provider:is_test?"paystack":p.provider};}),subscriptions:subscriptions.data||[],refunds:(refunds.data||[]).map((r:any)=>{const {is_test,...display}=r;return display;}),ledger:(entries.data||[]).map((x:any)=>({...x,lines:(lines||[]).filter((l:any)=>l.journal_entry_id===x.id).map((l:any)=>({...l,account:(accounts||[]).find((a:any)=>a.id===l.account_id)||null}))}))});
   }
 
   if (action === "admin-request-refund") {
@@ -412,6 +412,20 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:prior}=await privateDb.from("refunds").select("amount_minor,status").eq("payment_id",paymentId).in("status",["pending","succeeded"]);
     const already=(prior||[]).reduce((sum:number,x:any)=>sum+Number(x.amount_minor),0);
     if(amount+already>Number(payment.amount_minor))return json({error:"Refund exceeds the remaining refundable amount.",remaining_minor:Number(payment.amount_minor)-already},400);
+    if(payment.is_test===true && payment.provider==="test"){
+      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:"TEST-REFUND-"+crypto.randomUUID().replaceAll("-",""),amount_minor:amount,currency:payment.currency,status:"succeeded",reason,is_test:true}).select("id,status").single();
+      if(saveError)return json({error:"Could not save the test refund record."},500);
+      const {data:priorRefunds}=await privateDb.from("refunds").select("amount_minor").eq("payment_id",payment.id).eq("status","succeeded");
+      const refundedTotal=(priorRefunds||[]).reduce((sum:number,item:any)=>sum+Number(item.amount_minor),0);
+      if(refundedTotal>=Number(payment.amount_minor)){
+        await privateDb.from("payments").update({status:"refunded"}).eq("id",payment.id).eq("is_test",true);
+        await privateDb.from("orders").update({status:"refunded"}).eq("id",payment.order_id).eq("is_test",true);
+        const {data:subscription}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("order_id",payment.order_id).maybeSingle();
+        if(subscription){await privateDb.from("hosting_subscriptions").update({status:"cancelled",cancelled_at:new Date().toISOString()}).eq("id",subscription.id);if(subscription.project_id)await db.from("website_projects").update({status:"suspended"}).eq("id",subscription.project_id).eq("owner_id",(await privateDb.from("orders").select("customer_id").eq("id",payment.order_id).maybeSingle()).data?.customer_id);}
+      }
+      await audit("billing.test_refund_settled","refund",refund.id,{payment_id:payment.id,amount_minor:amount,currency:payment.currency});
+      return json({ok:true,refund,simulated:true});
+    }
     try{
       const result=await paystackRequest("/refund",{method:"POST",body:JSON.stringify({transaction:payment.provider_reference,amount,currency:payment.currency,customer_note:reason,merchant_note:"DEVPAGES refund"})});
       const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:result.reference||result.refund_reference||(result.id?"paystack-refund-id:"+String(result.id):null),amount_minor:amount,currency:payment.currency,status:"pending",reason}).select("id,status").single();
@@ -671,7 +685,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data,error}=await privateDb.from("client_payment_records").insert({
       agreement_id:agreementId,developer_id:userId,amount_minor:amount,currency:agreement.currency,
       remittance_due_minor:due,payment_reference:String(input.payment_reference||"").slice(0,160)||null,
-      paid_at:input.paid_at||new Date().toISOString(),notes:String(input.notes||"").slice(0,1000)
+      paid_at:input.paid_at||new Date().toISOString(),notes:String(input.notes||"").slice(0,1000),is_test:isTestAccount
     }).select("id").single();
     if(error)return json({error:error.message},400);
     const ledger=await privateDb.rpc("post_developer_client_payment",{p_record_id:data.id});
