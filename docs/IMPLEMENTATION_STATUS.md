@@ -27,15 +27,22 @@
 - [x] Custom-domain requests are linked to projects and recorded for manual Hostinger registration; customer domain centre and admin DNS/status/expiry management are connected.
 - [x] Cloudflare Pages custom-domain attach and verification refresh are integrated; DNS validation/verification instructions are stored against each domain.
 - [x] Domain renewals remain manual as approved.
-- [x] Supabase Edge Function `platform-api` deployed at version 10 with Phase 2 endpoints.
+- [x] Supabase Edge Function `platform-api` deployed at version 11 with Phase 2 and Phase 3 endpoints.
+- [x] Supabase Edge Functions `paystack-webhook` and `billing-maintenance` deployed (public endpoints protected by Paystack HMAC signature and a dedicated cron secret respectively).
 - [ ] Configure Cloudflare Pages and GitHub OAuth secrets in Supabase before provider-dependent live flows can operate.
 - [ ] Complete integrated customer/browser tests during the final acceptance phase; no test customer website has been deployed.
 
 ## Phase 3 — Payments and business operations
-- [ ] Paystack checkout, signed webhook verification, refunds and NGN/USD account capability verification.
-- [ ] Hosting plan catalogue/pricing administration, orders, subscriptions, seven-day grace-period scheduler, suspension/restoration and renewal notifications.
-- [ ] Developer remittance workflow and immutable double-entry ledger reconciliation.
-- [ ] Partner management and lead lifecycle.
+- [x] Paystack NGN/USD-ready checkout initialization, server-side transaction verification and callback handling; currencies are allow-listed server-side (NGN only until USD is confirmed on the merchant account).
+- [x] Public Paystack webhook endpoint with timestamped HMAC-SHA512 signature verification, legacy signature transition support and idempotent event recording.
+- [x] Hosting plan administration, immutable order price snapshots, monthly/annual subscriptions, payment records and refund requests.
+- [x] Seven-day grace-period state machine, data-preserving suspension/restoration and customer notifications; daily scheduled maintenance function is deployed, awaiting secret and schedule configuration.
+- [x] Developer agreement validation, client payment recording, exact fixed/percentage remittance calculation, duplicate prevention, admin receipt confirmation and double-entry ledger postings.
+- [x] Partner profiles, partner lead capture and admin lead pipeline management.
+- [x] NGN/USD chart of accounts, balanced journal entries, immutable posted ledger and idempotent payment/refund settlement helpers.
+- [ ] Configure Paystack test/live credentials, signing secret and merchant currency capabilities.
+- [ ] Configure the daily Supabase scheduled invocation for `billing-maintenance`.
+- [ ] End-to-end payment, webhook, refund and subscription failure testing after test credentials are configured.
 
 ## Phase 4 — Dashboards and UX
 - [ ] Complete customer, developer, partner and admin dashboard modules.
@@ -48,7 +55,7 @@
 
 ## Configuration and release gates
 - Browser only receives `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
-- Configure `BOOTSTRAP_ADMIN_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY` and `DEVPAGES_APP_URL` in Supabase Edge Function secrets before using the corresponding flows.
+- Configure `BOOTSTRAP_ADMIN_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, `DEVPAGES_APP_URL`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `PAYSTACK_ENABLED_CURRENCIES` and `BILLING_CRON_SECRET` in Supabase Edge Function secrets before using the corresponding flows.
 - Server secrets must be configured in Supabase Edge Function secrets; never commit provider credentials.
 - No customer website deployment, external domain purchase or live payment has been initiated. The existing DEVPAGES Cloudflare Pages project is connected to GitHub `main` and automatically builds pushed commits.
 - `main` is now the working implementation branch. Cloudflare publishing remains a separate release action.
