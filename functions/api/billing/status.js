@@ -12,11 +12,19 @@ export async function onRequestGet({ request, env }) {
   const supabaseUrl = env.SUPABASE_URL || "https://xkkczzhjffocfywjlukr.supabase.co";
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
   try {
-    const auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
-      headers: { apikey: publishableKey, Authorization: "Bearer " + token }
-    });
-    if (!auth.ok) return json({ error: "Session expired. Please sign in again." }, 401);
-    const user = await auth.json();
+    const authController = new AbortController();
+    const authTimer = setTimeout(() => authController.abort(), 8000);
+    let auth, user;
+    try {
+      auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
+        headers: { apikey: publishableKey, Authorization: "Bearer " + token },
+        signal: authController.signal
+      });
+      if (!auth.ok) return json({ error: "Session expired. Please sign in again." }, 401);
+      user = await auth.json();
+    } finally {
+      clearTimeout(authTimer);
+    }
     if (!user?.id || !user.created_at) return json({ error: "Could not verify account details." }, 401);
     const now = Date.now();
     const privateBillingAccount = String(user.email || "").trim().toLowerCase() === "trademonarchofficial@gmail.com";
