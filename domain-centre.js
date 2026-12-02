@@ -34,7 +34,7 @@ const markup=(id)=>{
 <div class="dc-muted">CHOOSE EXTENSIONS TO CHECK</div>
 <div class="dc-options">${["pages.dev","com","net","org","online","shop","io","com.ng"].map((t,i)=>'<label class="dc-option"><input type="checkbox" value="'+t+'" '+(i<6?'checked':'')+'> .'+t+'</label>').join("")}</div>
 <div class="dc-results" aria-live="polite"></div><div class="dc-selected" hidden></div><section class="dc-orders"><div class="dc-muted" style="margin:20px 0 8px">YOUR DOMAIN ORDERS</div><div class="dc-order-list" aria-live="polite"><small style="color:#91a9c4">Loading your orders…</small></div></section>
-<section class="dc-pricing"><div class="dc-pricing-head"><div><div class="dc-muted">CLEAR, UPFRONT PRICING</div><p>Live Hostinger catalogue price plus a fixed ₦5,000 DEVPAGES margin.</p></div></div>
+<section class="dc-pricing"><div class="dc-pricing-head"><div><div class="dc-muted">CLEAR, UPFRONT PRICING</div><p>Live Hostinger catalogue pricing. All applicable fees are included in the displayed total.</p></div></div>
 <div class="dc-price-list">
 <article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.com</span><strong data-price="com">Loading live price…</strong></div><small data-renewal="com"></small></article>
 <article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">.net</span><strong data-price="net">Loading…</strong></div><small data-renewal="net"></small></article>
@@ -44,7 +44,7 @@ const markup=(id)=>{
 <article class="dc-price"><div class="dc-price-main"><span class="dc-price-name">Other extensions</span><strong>Price on request</strong></div><small>.io, .com.ng and premium names are quoted individually before checkout.</small></article>
 <article class="dc-price dc-price-pages"><div class="dc-price-main"><span class="dc-price-name">.pages.dev · DEVPAGES hosting</span><strong data-price="pages"></strong></div><div class="dc-price-columns"><small data-renewal="pages"></small><small>Launch offer: setup is currently free through 15 January 2027. After the offer, a one-time setup fee applies.</small></div><details><summary>View billing details</summary><p>After the launch offer: one-time setup <b data-setup="pages"></b>, then <b data-cycle="pages"></b> every 30 days. This is hosting, not a registrar domain purchase. Your website remains hosted on a DEVPAGES subdomain.</p></details></article>
 </div></section>
-<div class="dc-note">Custom-domain prices are refreshed from Hostinger when you open Domain Centre and show the first-year price plus annual renewal. DEVPAGES adds ₦5,000 to each Hostinger price. Renewal billing begins after the initial 12-month registration period. .pages.dev is a separate hosting service billed every 30 days. Currency conversion is displayed at $1 = ₦1,500. Premium registry prices may vary. Selecting a name does not register it. Payment is required before a custom domain is submitted for registration.</div>
+<div class="dc-note">Custom-domain prices are refreshed from Hostinger when you open Domain Centre and show the first-year price plus annual renewal. Displayed prices include DEVPAGES fees. Renewal billing begins after the initial 12-month registration period. .pages.dev is a separate hosting service billed every 30 days. Currency conversion is displayed at $1 = ₦1,500. Premium registry prices may vary. Selecting a name does not register it. Payment is required before a custom domain is submitted for registration.</div>
 </div>`;
  let currency="USD";
  const form=root.querySelector("form"),nameInput=form.querySelector("input"),search=form.querySelector("button"),results=root.querySelector(".dc-results"),selected=root.querySelector(".dc-selected");
@@ -57,7 +57,7 @@ const markup=(id)=>{
  const renewal=root.querySelector('[data-renewal="'+tld+'"]');
  if(!p||!p.first_year_ngn){price.textContent="Live quote unavailable";renewal.textContent=p?.note||"Registrar price unavailable. Please try again later.";return;}
  price.textContent=money(p.first_year_ngn/1500,currency)+" / year";
- renewal.textContent="Annual renewal: "+money(p.renewal_year_ngn/1500,currency)+" · includes ₦5,000 DEVPAGES margin";
+ renewal.textContent="Annual renewal: "+money(p.renewal_year_ngn/1500,currency);
  });
  root.querySelector('[data-price="pages"]').textContent="Free during launch offer";
  root.querySelector('[data-renewal="pages"]').textContent="Then "+(currency==="NGN"?"₦5,500":"$3.67")+" every 30 days after the offer";
