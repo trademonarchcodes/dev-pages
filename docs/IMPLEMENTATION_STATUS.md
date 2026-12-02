@@ -56,11 +56,17 @@
 - [x] Administrators can assign DEVPAGES-sourced leads to Developer Partners; self-registered leads are also supported. Lead assignment and status changes notify the owning Developer Partner; new self-registered leads notify administrators.
 - [x] Support information available from every dashboard: WhatsApp +2349135424851 and devlyonofficial@gmail.com.
 - [x] Responsive dashboard navigation, notification panel, support links and workspace layouts integrated for desktop and mobile breakpoints.
-- [ ] Full role-by-role dashboard acceptance checks remain deferred to Phase 5.
+- [x] Supabase auth event handling avoids nested database calls inside the auth callback; `/account` now resolves directly to the login screen when signed out.
+- [x] Dashboard role normalisation maps legacy `partner` accounts to the single Developer Partner workspace; multi-role workspace switching remains available.
+- [x] Logout clears the in-memory user and role state; notification polling is scoped to the active authenticated user.
+- [x] Phase 4 implementation and automated build validation complete. Full role-by-role acceptance checks remain deferred to the final integrated test session.
 
 ## Phase 5 — Final preparation
-- [ ] Security hardening, provider configuration, documentation, deployment config and implementation freeze.
-- [ ] Full integrated acceptance suite across all roles and failure cases.
+- [ ] Review server-side authorization, RLS boundaries, input validation, rate limiting and audit coverage; fix any code-level gaps found.
+- [ ] Confirm provider configuration checklist and deployment/rollback instructions without enabling live payments.
+- [ ] Consolidate operational documentation, backup/restore procedure and release checklist.
+- [ ] Freeze feature development and tag a release candidate after all implementation gates are satisfied.
+- [ ] Full integrated acceptance suite across all roles and failure cases — run once after Phases 1–5 implementation is complete.
 
 ## Configuration and release gates
 - Browser only receives `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
