@@ -89,10 +89,6 @@ async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
 }
 
 
-// Preserve personal partner invitations through signup and email confirmation.
-const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
-if (partnerInviteParam) { try { sessionStorage.setItem("devpages_partner_invite", partnerInviteParam); } catch (error) { console.warn("Could not preserve partner invitation in this browser.", error); } }
-
 // Navigation and sign-out are owned by the single classic account-controls.js controller.
 
 function loadSupabaseScript(src) {
@@ -319,8 +315,6 @@ if (signupForm) {
 
   signupForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const partnerInvite = new URLSearchParams(location.search).get("partner_invite");
-    if (partnerInvite) sessionStorage.setItem("devpages_partner_invite", partnerInvite);
     if (!validateSignup()) {
       showMessage("Please correct the highlighted fields before creating your account.", "error");
       return;
@@ -340,7 +334,7 @@ if (signupForm) {
       if (error) throw error;
       if (data.session) {
         showMessage("Your DEVPAGES account is ready. Opening your dashboard…");
-        location.replace(sessionStorage.getItem("devpages_partner_invite") ? "/partner-apply.html?partner_invite=" + encodeURIComponent(sessionStorage.getItem("devpages_partner_invite")) : "/account.html");
+        location.replace("/account.html");
       } else {
         showMessage("Your account was created, but email confirmation is still enabled in Supabase. Ask the DEVPAGES administrator to turn off Confirm email, then try again.", "error");
         signupForm.reset();
@@ -378,10 +372,7 @@ if (loginForm) {
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      const response = await fetch("/api/partner", { headers: { Authorization: "Bearer " + data.session.access_token }, cache: "no-store" });
-      const partner = response.ok ? await response.json() : null;
-      const activePartner = partner?.profile?.status === "approved" && partner.profile.agreement_signed_at && (["paid","waived"].includes(partner.profile.fee_status) || Number(partner.profile.admin_granted) === 1);
-      location.replace(partner?.profile?.status === "approved" ? (activePartner ? "/partner-dashboard.html" : "/partner-apply.html") : "/account.html");
+      location.replace("/account.html");
     } catch (error) {
       showMessage(friendlyError(error), "error");
     } finally {
@@ -441,8 +432,7 @@ if ($("account-name")) {
     const user = session?.user;
     if (sessionResult.error) throw sessionResult.error;
     if (!user || !session?.access_token) {
-      const invite = new URLSearchParams(location.search).get("partner_invite");
-      location.replace(invite ? "/login.html?partner_invite=" + encodeURIComponent(invite) : "/login.html");
+      location.replace("/login.html");
     } else {
       // These values are for display only. All private data and actions remain
       // protected by server-side token validation and Supabase RLS policies.
@@ -452,40 +442,13 @@ if ($("account-name")) {
       $("account-email").textContent = user.email || "Email unavailable";
       $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
 
-      // Start all member-owned data panels immediately. The optional Partner
-      // Programme lookup is intentionally detached so a slow partner API can
-      // never prevent websites, payment history or domain orders from loading.
+      // Load member data independently; optional programs must not block the workspace.
       void loadDeveloperProfile(user);
       void Promise.allSettled([
         loadBillingStatus(user),
         loadPaymentHistory(user),
         loadMemberDomainOrders(user)
       ]);
-
-      void (async () => {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        try {
-          const partnerResponse = await fetch("/api/partner", {
-            headers: { Authorization: "Bearer " + session.access_token },
-            cache: "no-store",
-            signal: controller.signal
-          });
-          if (!partnerResponse.ok) return;
-          const partnerData = await partnerResponse.json();
-          if (partnerData?.profile?.status !== "approved") return;
-          const activePartner = Boolean(
-            partnerData.profile.agreement_signed_at &&
-            (["paid", "waived"].includes(partnerData.profile.fee_status) ||
-              Number(partnerData.profile.admin_granted) === 1)
-          );
-          location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html");
-        } catch (partnerError) {
-          console.warn("Partner status check unavailable; dashboard remains available.", partnerError);
-        } finally {
-          clearTimeout(timeout);
-        }
-      })();
     }
   } catch (accountError) {
     console.error("DEVPAGES account initialisation failed:", accountError);
