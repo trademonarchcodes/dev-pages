@@ -67,19 +67,40 @@ export async function onRequestGet({ request, env }) {
       created_at: order.created_at
     }));
 
-    const payments = [...hostingPayments, ...registrarPayments]
+    // Simulated transactions are isolated from real Paystack rows and are
+    // exposed only to explicitly allow-listed accounts while PAYSTACK_MODE=test.
+    let demoPayments = [];
+    let demoMode = false;
+    if ((env.PAYSTACK_MODE || "test").toLowerCase() === "test") {
+      const demoAccount = await env.DB.prepare(
+        "SELECT user_id FROM billing_demo_accounts WHERE user_id=? AND enabled=1"
+      ).bind(user.id).first();
+      if (demoAccount) {
+        demoMode = true;
+        const demoResult = await env.DB.prepare(
+          "SELECT reference,purpose,domain_name,amount_kobo,currency,status,created_at,paid_at FROM billing_demo_payments WHERE user_id=? ORDER BY created_at DESC LIMIT 50"
+        ).bind(user.id).all();
+        demoPayments = (demoResult.results || []).map(payment => ({ ...payment, simulated: true }));
+      }
+    }
+
+    const payments = [...hostingPayments, ...registrarPayments, ...demoPayments]
       .sort((a, b) => Date.parse(String(b.created_at || "").replace(" ", "T") + (String(b.created_at || "").includes("Z") ? "" : "Z")) -
         Date.parse(String(a.created_at || "").replace(" ", "T") + (String(a.created_at || "").includes("Z") ? "" : "Z")))
       .slice(0, 100);
-    const successful = payments.filter(payment => payment.status === "success");
+    // Demo rows never contribute to real paid totals or transaction counts.
+    const successful = payments.filter(payment => !payment.simulated && payment.status === "success");
+    const realPending = payments.filter(payment => !payment.simulated && payment.status === "pending");
     const totalPaidKobo = successful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
     return json({
       payments,
+      demo_mode: demoMode,
       summary: {
         total_paid_kobo: totalPaidKobo,
         successful_count: successful.length,
-        pending_count: payments.filter(payment => payment.status === "pending").length,
-        transaction_count: payments.length
+        pending_count: realPending.length,
+        transaction_count: successful.length + realPending.length,
+        demo_count: demoPayments.length
       }
     });
   } catch (error) {
