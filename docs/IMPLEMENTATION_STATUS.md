@@ -68,10 +68,10 @@
 - [x] Deployed `platform-api` version 18 with JWT verification enabled and the new rate-limit checks.
 - [x] Reviewed Supabase security advisors: no warning-level finding was returned; latest scan shows 29 informational RLS-without-policy findings on service-role-only private tables (including the new rate-limit table). These are informational and expected under the private-schema access model.
 - [x] Added provider configuration, backup/restore, deployment/rollback and release checklists in `docs/PHASE5_OPERATIONS.md`.
-- [x] Latest GitHub Actions workflow run #102 completed successfully for commit `3c53d6279fded7884eecdb9c4ca8a68b6a02af5d` (`npm run build`).
+- [x] CI workflow upgraded to run explicit TypeScript validation and production build, with least-privilege read permissions and concurrency control; new workflow run is pending.
 - [ ] Review audit coverage and complete a separate backup/restore drill before launch (requires a separate safe restore target; not run against the live project).
 - [ ] Configure outstanding provider secrets, OAuth callback, Paystack webhook and daily billing schedule securely; these require owner-supplied provider credentials and dashboard configuration. Keep live payments disabled until sandbox acceptance.
-- [ ] Reconcile all repository migration files with the live Supabase migration history. The Phase 5 limiter is present in the live history as `20261202144650 / phase_five_api_rate_limits`, while the repository filename currently carries `20261202180000`; other migration filenames also need a full version-by-version comparison before this gate can be cleared.
+- [ ] Reconcile all repository migration files with the live Supabase migration history. Live history has 25 migrations; repository has 23 SQL files. Two live baseline migrations are absent from the current directory and multiple applied migration timestamps/names differ. Do not rewrite applied history; restore a complete auditable baseline and compare SQL hashes before any future migration rollout.
 - [ ] Freeze feature development and tag a release candidate after all implementation gates are satisfied.
 - [ ] Full integrated acceptance suite across all roles and failure cases — run once after Phases 1–5 implementation is complete.
 
