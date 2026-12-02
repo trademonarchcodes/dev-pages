@@ -891,13 +891,23 @@ async function loadBillingStatusInternal(user) {
           }
         }
       });
-      const visitSite = document.createElement("a");
-      visitSite.href = "https://" + domain.hostname;
-      visitSite.target = "_blank";
-      visitSite.rel = "noopener noreferrer";
-      visitSite.textContent = "↗  Visit site";
-      visitSite.style.cssText = "flex:1;min-width:125px;display:flex;align-items:center;justify-content:center;padding:10px 13px;border:1px solid #2878ff;border-radius:10px;background:linear-gradient(110deg,#1765df,#168fc4);color:#fff;text-decoration:none;font:600 13px 'Space Grotesk',sans-serif";
-      siteActions.append(copyDomain,visitSite);
+      siteActions.append(copyDomain);
+      if (["active", "suspended"].includes(domain.status)) {
+        const visitSite = document.createElement("a");
+        visitSite.href = "https://" + domain.hostname;
+        visitSite.target = "_blank";
+        visitSite.rel = "noopener noreferrer";
+        visitSite.textContent = domain.status === "suspended" ? "↗  View paused website" : "↗  Visit live website";
+        visitSite.style.cssText = "flex:1;min-width:125px;display:flex;align-items:center;justify-content:center;padding:10px 13px;border:1px solid #2878ff;border-radius:10px;background:linear-gradient(110deg,#1765df,#168fc4);color:#fff;text-decoration:none;font:600 13px 'Space Grotesk',sans-serif";
+        siteActions.append(visitSite);
+      } else {
+        const notLive = document.createElement("small");
+        notLive.textContent = domain.status === "provisioning"
+          ? "Not published yet · Upload your website ZIP below to make it live."
+          : "This address is not live yet. Complete setup before publishing.";
+        notLive.style.cssText = "flex:1;min-width:100%;color:#f0c978;font-size:12px;line-height:1.5";
+        siteActions.append(notLive);
+      }
       card.append(siteActions);
 
       if (domain.expires_at && domain.status === "active") {
@@ -1187,10 +1197,11 @@ async function loadPaymentHistoryInternal(user) {
     if (failedCount) failedCount.textContent = String(summary.failed_count ?? 0);
     if ($("member-total-paid")) $("member-total-paid").textContent = money(summary.total_paid_kobo);
     if ($("member-payment-caption")) $("member-payment-caption").textContent =
-      String(summary.total_records ?? payments.length) + " total records · " +
-      String(summary.successful_count ?? 0) + " successful · " +
+      String(summary.customer_transaction_count ?? payments.length) + " customer transactions · " +
+      String(summary.successful_count ?? 0) + " paid · " +
       String(summary.pending_count ?? 0) + " pending · " +
       String(summary.failed_count ?? 0) + " failed/other" +
+      (summary.internal_count ? " · " + summary.internal_count + " internal credit(s)" : "") +
       (summary.demo_count ? " · " + summary.demo_count + " simulated test records" : "");
     history.replaceChildren();
     if (!payments.length) {
@@ -1219,13 +1230,15 @@ async function loadPaymentHistoryInternal(user) {
       const main = document.createElement("div");
       main.className = "payment-history-main";
       const title = document.createElement("strong");
-      title.textContent = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" :
+      const paymentTitle = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" :
         payment.purpose === "domain_registration" ? "Domain registration · " + (payment.domain_name || "Custom domain") :
         (payment.purpose || "Hosting payment").replace(/[_-]+/g, " ");
+      title.textContent = payment.internal_credit ? paymentTitle + " · Internal credit" : paymentTitle;
       const meta = document.createElement("small");
       const date = new Date(payment.paid_at || payment.created_at);
       meta.textContent = (Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString("en-NG", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})) +
-        (payment.simulated ? " · TEST RECORD — no payment collected" : "");
+        (payment.internal_credit ? " · DEVPAGES internal credit — no external payment collected" :
+          payment.simulated ? " · TEST RECORD — no payment collected" : "");
       main.append(title, meta);
       if (payment.reference) {
         const reference = document.createElement("button");
@@ -1250,11 +1263,12 @@ async function loadPaymentHistoryInternal(user) {
       amount.textContent = money(payment.amount_kobo);
       const status = document.createElement("span");
       status.className = "payment-status-badge " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      status.textContent = payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
+      status.textContent = payment.internal_credit ? "Internal credit" :
+        payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
       side.append(amount, status);
       row.append(icon, main, side);
 
-      if (payment.status === "pending" && payment.reference && !payment.simulated) {
+      if (payment.status === "pending" && payment.reference && !payment.simulated && !payment.internal_credit) {
         const verify = document.createElement("button");
         verify.type = "button";
         verify.className = "payment-verify-button";
