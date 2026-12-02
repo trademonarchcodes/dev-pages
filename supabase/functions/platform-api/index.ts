@@ -582,7 +582,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }).select("id").single();
     if (error) return json({ error: error.message }, 400);
     await audit("developer.invitation_created","developer_invitation",data.id,{email:inviteEmail});
-    return json({ invitation_id:data.id, token, invitation_url:(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\\/$/,"")+"/?invite="+encodeURIComponent(token), expires_at:expires, note:"Share this email-bound, one-time invitation link securely. Email delivery is not configured." });
+    return json({ invitation_id:data.id, token, invitation_url:(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"")+"/?invite="+encodeURIComponent(token), expires_at:expires, note:"Share this email-bound, one-time invitation link securely. Email delivery is not configured." });
   }
 
   if (action === "accept-developer-invitation") {
