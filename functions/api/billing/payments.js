@@ -48,7 +48,7 @@ export async function onRequestGet({ request, env }) {
         transaction_count: payments.length
       }
     });
-  } catch {
-    return json({ error: "We could not retrieve payment history right now. Please try again." }, 500);
+  } catch (error) {
+    return json({ error: "Payment history could not be retrieved: " + String(error?.message || "database request failed").slice(0, 220) }, 500);
   }
 }
