@@ -521,7 +521,7 @@ async function loadDeveloperProfile(user) {
   const note = $("developer-profile-message");
   const profileLink = $("developer-profile-link");
   if (note) {
-    note.textContent = "Loading your developer profile…";
+    note.textContent = "";
     note.style.color = "#9db9e8";
   }
   try {
@@ -1187,6 +1187,12 @@ async function loadBillingStatus(user) {
     });
   } catch (error) {
     const detail = error.message || "Could not load billing details.";
+    for (const id of ["member-website-count","member-active-website-count","member-custom-domain-count"]) {
+      const node = $(id);
+      if (node) node.textContent = "Unavailable";
+    }
+    if ($("member-website-caption")) $("member-website-caption").textContent = "Website records could not load";
+    if ($("member-custom-domain-caption")) $("member-custom-domain-caption").textContent = "Domain records could not load";
     if (summary) summary.textContent = "Website information could not load: " + detail;
     const websitesEmpty = $("websites-empty-state");
     if (websitesEmpty) {
@@ -1253,23 +1259,22 @@ async function loadPaymentHistory(user) {
     history.append(state);
   };
 
+  // Empty accounts start with their real zero state; successful API results
+  // replace these values with the member's actual totals.
   history.replaceChildren();
-  const loading = document.createElement("div");
-  loading.className = "billing-state";
-  const spinner = document.createElement("span");
-  spinner.className = "billing-loader";
-  const heading = document.createElement("strong");
-  heading.textContent = "Loading your transactions";
-  const detail = document.createElement("p");
-  detail.textContent = "Retrieving your payment history securely.";
-  loading.append(spinner, heading, detail);
-  history.append(loading);
-
-  if (totalPaid) totalPaid.textContent = "—";
-  if (successfulCount) successfulCount.textContent = "—";
-  if (pendingCount) pendingCount.textContent = "—";
-  if ($("member-total-paid")) $("member-total-paid").textContent = "—";
-  if ($("member-payment-caption")) $("member-payment-caption").textContent = "Loading transactions…";
+  const initialEmpty = document.createElement("div");
+  initialEmpty.className = "billing-state";
+  const initialTitle = document.createElement("strong");
+  initialTitle.textContent = "No payments yet";
+  const initialCopy = document.createElement("p");
+  initialCopy.textContent = "Your payment history will appear here after your first transaction.";
+  initialEmpty.append(initialTitle, initialCopy);
+  history.append(initialEmpty);
+  if (totalPaid) totalPaid.textContent = "₦0";
+  if (successfulCount) successfulCount.textContent = "0";
+  if (pendingCount) pendingCount.textContent = "0";
+  if ($("member-total-paid")) $("member-total-paid").textContent = "₦0";
+  if ($("member-payment-caption")) $("member-payment-caption").textContent = "0 successful · 0 pending";
 
   try {
     const { data: sessionData, error: sessionError } = await getAccountSession();
@@ -1380,6 +1385,9 @@ async function loadPaymentHistory(user) {
       history.append(row);
     }
   } catch (error) {
+    if (totalPaid) totalPaid.textContent = "Unavailable";
+    if (successfulCount) successfulCount.textContent = "—";
+    if (pendingCount) pendingCount.textContent = "—";
     if ($("member-total-paid")) $("member-total-paid").textContent = "Unavailable";
     if ($("member-payment-caption")) $("member-payment-caption").textContent = "Payment summary could not load";
     renderState("Payment history couldn't load", error.message || "Check your connection and try again.");
@@ -1533,7 +1541,7 @@ async function loadMemberDomainOrders(user) {
     }
     root.append(state);
   };
-  renderState("Loading your domain orders", "Checking your saved registration records.");
+  renderState("No custom domain orders yet", "Custom domains you purchase through Domain Centre will appear here.");
   try {
     const { data } = await getAccountSession();
     const token = data?.session?.access_token;
