@@ -1024,7 +1024,44 @@ async function loadBillingStatus(user) {
       applyCloudFilter(selectedCloud, selectedLabel);
     }
   } catch (error) {
-    if (summary) summary.textContent = error.message || "Could not load billing details.";
+    const detail = error.message || "Could not load billing details.";
+    if (summary) summary.textContent = "Website information could not load: " + detail;
+    const websitesEmpty = $("websites-empty-state");
+    if (websitesEmpty) {
+      websitesEmpty.hidden = false;
+      const copy = websitesEmpty.querySelector("p");
+      if (copy) copy.textContent = "DEVPAGES could not retrieve your website records. Your account has not been changed. Try loading them again.";
+      let retry = websitesEmpty.querySelector("[data-retry-billing]");
+      if (!retry) {
+        retry = document.createElement("button");
+        retry.type = "button";
+        retry.dataset.retryBilling = "1";
+        retry.className = "auth-submit";
+        retry.textContent = "Retry loading websites ↻";
+        retry.style.marginTop = "14px";
+        retry.addEventListener("click", () => {
+          retry.disabled = true;
+          retry.textContent = "Loading…";
+          loadBillingStatus(user).finally(() => {
+            if (retry.isConnected) {
+              retry.disabled = false;
+              retry.textContent = "Retry loading websites ↻";
+            }
+          });
+        });
+        websitesEmpty.append(retry);
+      }
+    }
+    const setupScreen = $("hosting-setup-screen");
+    if (setupScreen) setupScreen.hidden = false;
+    const connectionStatus = $("hosting-connection-status");
+    if (connectionStatus) connectionStatus.textContent = detail;
+    const domainForm = $("domain-create-form");
+    if (domainForm) {
+      for (const control of domainForm.elements) control.disabled = true;
+      domainForm.style.opacity = ".45";
+    }
+    console.error("DEVPAGES website data load failed:", error);
   }
 }
 
