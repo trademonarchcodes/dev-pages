@@ -176,3 +176,22 @@
 /* Compact member overview metrics; collapse to a single column on phones. */
 .member-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin:18px 0 20px}
 @media(max-width:760px){.member-overview-grid{grid-template-columns:1fr}}
+
+
+/* Member dashboard rebuild: custom domain orders */
+.member-orders-panel{margin-top:18px}
+.member-orders-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+.member-orders-heading h2{font:700 22px 'Space Grotesk',sans-serif;margin:9px 0 6px;color:#eef5ff}
+.member-orders-heading p{font-size:13px;line-height:1.55;color:#8fa4c0;margin:0}
+.member-domain-orders{display:grid;gap:10px}
+.member-domain-order{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:15px 16px;border:1px solid rgba(117,157,215,.18);border-radius:13px;background:linear-gradient(120deg,rgba(19,38,62,.75),rgba(9,18,31,.85))}
+.member-domain-order>div{display:grid;gap:5px;min-width:0}
+.member-domain-order strong{font:700 15px 'Space Grotesk',sans-serif;overflow-wrap:anywhere;color:#edf5ff}
+.member-domain-order small{font-size:11px;color:#8fa4c0}
+.member-domain-order p{flex-basis:100%;font-size:11px;color:#91a8c5;margin:0}
+.member-order-status{display:inline-flex;padding:7px 10px;border-radius:999px;font:700 10px 'DM Mono',monospace;letter-spacing:.04em}
+.member-order-status.is-success{color:#7ce2b3;background:rgba(50,191,132,.1);border:1px solid rgba(50,191,132,.24)}
+.member-order-status.is-pending{color:#f1cb83;background:rgba(220,164,65,.1);border:1px solid rgba(220,164,65,.22)}
+.member-order-status.is-error{color:#ff9da8;background:rgba(235,90,110,.1);border:1px solid rgba(235,90,110,.22)}
+.member-orders-heading .billing-refresh-button{flex:0 0 auto}
+@media(max-width:560px){.member-orders-heading{align-items:stretch;flex-direction:column}.member-orders-heading .billing-refresh-button{align-self:flex-start}.member-domain-order{align-items:flex-start;flex-direction:column}}
