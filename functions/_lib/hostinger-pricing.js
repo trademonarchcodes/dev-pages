@@ -12,9 +12,21 @@ export async function fetchHostingerDomainPrice(env, tld) {
   if (!response.ok) throw new Error(data?.message || "Could not retrieve the registrar's current price.");
   const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
   const suffix = "." + tld.toUpperCase();
-  const item = items.find(x => { const name = String(x.name || "").toUpperCase(); const index = name.indexOf(suffix); return index >= 0 && !name.slice(index + suffix.length).startsWith("."); });
-  if (!item) throw new Error("Hostinger has not supplied a current catalogue price for ." + tld + ".");
-  const yearly = (item.prices || []).filter(x => String(x.period_unit || "").toLowerCase() === "year");
+  const matchingItems = items.filter(x => {
+    const name = String(x.name || "").toUpperCase();
+    const index = name.indexOf(suffix);
+    return index >= 0 && !name.slice(index + suffix.length).startsWith(".");
+  });
+  if (!matchingItems.length) throw new Error("Hostinger has not supplied a current catalogue price for ." + tld + ".");
+  // Some TLDs return multiple catalogue variants. Choose a variant that
+  // actually contains a supported USD annual price instead of the first match.
+  const hasUsdAnnual = item => (item.prices || []).some(price =>
+    String(price.period_unit || "").toLowerCase() === "year" &&
+    String(price.currency || "").toUpperCase() === "USD" &&
+    Number(price.first_period_price ?? price.price) > 0
+  );
+  const item = matchingItems.find(hasUsdAnnual) || matchingItems[0];
+  const yearly = (item.prices || []).filter(x => String(x.period_unit || "").toLowerCase() === "year" && String(x.currency || "").toUpperCase() === "USD");
   const first = yearly.find(x => Number(x.first_period_price ?? x.price) > 0) || yearly[0];
   if (!first || String(first.currency || "USD").toUpperCase() !== "USD") throw new Error("A supported USD annual price is not available for ." + tld + ".");
   const renewal = first;
