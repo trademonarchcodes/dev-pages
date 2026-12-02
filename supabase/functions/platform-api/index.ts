@@ -200,6 +200,25 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ok:true,lead:data});
   }
 
+
+  if (action === "register-website-upload") {
+    const projectId=String(input.project_id||"");
+    const path=String(input.storage_path||"");
+    const filename=String(input.original_filename||"");
+    const size=Number(input.file_size_bytes);
+    if(!projectId||!path.startsWith(userId+"/"+projectId+"/")||!filename.toLowerCase().endsWith(".zip")||!Number.isSafeInteger(size)||size<=0||size>52428800)
+      return json({error:"Invalid upload metadata or ZIP exceeds the 50 MB limit"},400);
+    const {data:project}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
+    if(!project||project.owner_id!==userId)return json({error:"Project not found"},404);
+    const {data,error}=await privateDb.from("website_uploads").insert({
+      project_id:projectId,uploaded_by:userId,storage_path:path,original_filename:filename,
+      file_size_bytes:size,status:"uploaded"
+    }).select("id,status").single();
+    if(error)return json({error:error.message},400);
+    await audit("website.zip_uploaded","website_upload",data.id,{project_id:projectId,file_size_bytes:size});
+    return json({ok:true,upload_id:data.id,status:data.status,note:"Stored securely. Archive scanning and Cloudflare deployment are not yet connected."});
+  }
+
   return json({error:"Unknown action"},400);
 });
 
