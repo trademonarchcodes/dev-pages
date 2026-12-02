@@ -608,11 +608,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const {data:posted,error}=await privateDb.rpc("confirm_developer_remittance",{p_remittance_id:id,p_admin_id:userId});
       if(error)return json({error:"Could not confirm remittance and post its ledger entry: "+error.message},500);
       await audit("admin.remittance_confirmed","developer_remittance",id,{amount_minor:before.amount_minor,currency:before.currency,developer_id:before.developer_id});
+      await db.from("notifications").insert({user_id:before.developer_id,title:"Your remittance was confirmed",body:"DEVPAGES has confirmed receipt of your remittance and posted the ledger entry.",channel:"in_app"});
       return json({ok:true,status:"confirmed",ledger:posted});
     }
-    const {data,error}=await privateDb.from("developer_remittances").update({status:"rejected",confirmed_by:userId,confirmed_at:new Date().toISOString()}).eq("id",id).eq("status","submitted").select("id,amount_minor,currency").maybeSingle();
+    const {data,error}=await privateDb.from("developer_remittances").update({status:"rejected",confirmed_by:userId,confirmed_at:new Date().toISOString()}).eq("id",id).eq("status","submitted").select("id,amount_minor,currency,developer_id").maybeSingle();
     if(error||!data)return json({error:error?.message||"Remittance is no longer pending"},400);
     await audit("admin.remittance_rejected","developer_remittance",id,{amount_minor:data.amount_minor,currency:data.currency});
+    await db.from("notifications").insert({user_id:data.developer_id,title:"Remittance needs attention",body:"Your submitted remittance was not confirmed. Please review the remittance record and contact DEVPAGES support if you need help.",channel:"in_app"});
     return json({ok:true,status:"rejected"});
   }
 
