@@ -14,6 +14,7 @@
 - [x] Safe first-admin bootstrap implemented: requires a verified email matching the server-side `BOOTSTRAP_ADMIN_EMAIL` secret, and a database advisory lock ensures only one first admin can be created.
 - [x] Initial public developer-profile auto-creation removed; developer profiles are created when an invitation is accepted.
 - [x] Phase 1 identity hardening migration applied and recorded.
+- [x] Supabase `platform-api` deployed and active at version 6 with verified-email invitation acceptance and the one-time first-admin bootstrap endpoint.
 - [x] Supabase security advisor currently reports no warning findings.
 
 ## Phase 2 onward
