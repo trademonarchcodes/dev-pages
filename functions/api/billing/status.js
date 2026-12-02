@@ -59,7 +59,7 @@ export async function onRequestGet({ request, env }) {
       domains,
       payment_history: paymentResult.results || []
     });
-  } catch {
-    return json({ error: "Unable to load billing information right now." }, 500);
+  } catch (error) {
+    return json({ error: "Unable to load billing information: " + String(error?.message || "database request failed").slice(0, 220) }, 500);
   }
 }
