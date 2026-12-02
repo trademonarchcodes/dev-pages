@@ -17,11 +17,19 @@ export async function onRequestGet({ request, env }) {
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
   try {
-    const auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
-      headers: { apikey: publishableKey, Authorization: "Bearer " + token }
-    });
-    if (!auth.ok) return json({ error: "Your session has expired. Please sign in again." }, 401);
-    const user = await auth.json();
+    const authController = new AbortController();
+    const authTimer = setTimeout(() => authController.abort(), 8000);
+    let auth, user;
+    try {
+      auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
+        headers: { apikey: publishableKey, Authorization: "Bearer " + token },
+        signal: authController.signal
+      });
+      if (!auth.ok) return json({ error: "Your session has expired. Please sign in again." }, 401);
+      user = await auth.json();
+    } finally {
+      clearTimeout(authTimer);
+    }
     if (!user?.id) return json({ error: "Could not verify your account." }, 401);
 
     const result = await env.DB.prepare(
