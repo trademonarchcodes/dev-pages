@@ -38,7 +38,7 @@ export async function onRequestGet({ request, env }) {
     // Custom registrar purchases are stored in domain_orders, separately from
     // DEVPAGES hosting setup/renewal payments.
     const domainOrderSummary = await env.DB.prepare(
-      "SELECT COUNT(*) AS total_count, SUM(CASE WHEN status IN ('paid','registered') THEN 1 ELSE 0 END) AS registered_count FROM domain_orders WHERE user_id = ?"
+      "SELECT COUNT(*) AS total_count, SUM(CASE WHEN status = 'registered' THEN 1 ELSE 0 END) AS registered_count FROM domain_orders WHERE user_id = ?"
     ).bind(user.id).first();
     const hostingAccountsResult = await env.DB.prepare(
       "SELECT id, label, account_id, status, is_default FROM devcloud_accounts ORDER BY created_at ASC"
