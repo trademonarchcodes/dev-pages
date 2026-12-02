@@ -103,7 +103,7 @@ export async function onRequestPost({ request, env }) {
     let website = body.website_url ? String(body.website_url).trim().slice(0, 300) : null;
     const avatar = body.avatar_url ? String(body.avatar_url).trim().slice(0, 1000) : null;
     if (displayName.length < 2) return json({ error: "Developer name must contain at least 2 characters." }, 400);
-    if (website && !/^https?:\/\/[^\s]+\\.[^\s]+$/i.test(website)) return json({ error: "Enter a valid portfolio URL." }, 400);
+    if (website && !/^https?:\/\/[^\s]+\.[^\s]+$/i.test(website)) return json({ error: "Enter a valid portfolio URL." }, 400);
     if (avatar && !avatar.startsWith((env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "") + "/storage/v1/object/public/developer-avatars/")) {
       return json({ error: "The profile image URL is not valid." }, 400);
     }
