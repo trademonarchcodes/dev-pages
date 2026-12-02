@@ -169,6 +169,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const userId = ctx.userClaims?.sub;
   const email = String(ctx.userClaims?.email || "").toLowerCase();
+  const isTestAccount = email === "trademonarchofficial@gmail.com";
   if (!userId) return json({ error: "Authentication required" }, 401);
 
   let input: Record<string, unknown>;
@@ -285,9 +286,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       subscription=data;
     }
     const reference="DVP"+crypto.randomUUID().replaceAll("-","").slice(0,28);
-    const {data:payment,error:paymentError}=await privateDb.from("payments").insert({order_id:order.id,provider:"paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency:plan.currency,amount_minor:plan.amount_minor,status:"initialized"}).select("id").single();
+    const {data:payment,error:paymentError}=await privateDb.from("payments").insert({order_id:order.id,provider:isTestAccount?"test":"paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency:plan.currency,amount_minor:plan.amount_minor,status:"initialized",is_test:isTestAccount}).select("id").single();
     if(paymentError||!payment)return json({error:"Could not create the payment record."},500);
     const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"").replace(/\/$/,"");
+    if(isTestAccount){
+      const settled=await privateDb.rpc("process_test_hosting_payment",{p_reference:reference,p_customer_id:userId});
+      if(settled.error)return json({error:"Test payment was recorded but hosting activation failed: "+settled.error.message},500);
+      await audit("billing.test_payment_settled","payment",payment.id,{currency:plan.currency,amount_minor:plan.amount_minor});
+      return json({ok:true,simulated:true,order_id:order.id,order_number:order.order_number,subscription_id:subscription.id,payment_id:payment.id,reference,currency:plan.currency,amount_minor:plan.amount_minor});
+    }
     try{
       const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({
         email,amount:plan.amount_minor,currency:plan.currency,reference,
@@ -309,10 +316,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "verify-hosting-payment") {
     const reference=String(input.reference||"");
     if(!reference||reference.length>120)return json({error:"A valid payment reference is required."},400);
-    const {data:payment,error}=await privateDb.from("payments").select("id,order_id,amount_minor,currency,status,provider_reference").eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
+    const {data:payment,error}=await privateDb.from("payments").select("id,order_id,amount_minor,currency,status,provider_reference,is_test,provider").in("provider",["paystack","test"]).eq("provider_reference",reference).maybeSingle();
     if(error||!payment)return json({error:"Payment reference not found."},404);
     const {data:order}=await privateDb.from("orders").select("customer_id").eq("id",payment.order_id).maybeSingle();
     if(!order||order.customer_id!==userId)return json({error:"Payment does not belong to this account."},403);
+    if(payment.is_test===true && isTestAccount && payment.provider==="test"){
+      const settled=await privateDb.rpc("process_test_hosting_payment",{p_reference:reference,p_customer_id:userId});
+      if(settled.error)return json({error:"Test payment settlement failed: "+settled.error.message},500);
+      await audit("billing.test_payment_verified","payment",payment.id,{reference,currency:payment.currency});
+      return json({ok:true,settlement:settled.data,simulated:true});
+    }
+    if(payment.provider!=="paystack" || payment.is_test===true)return json({error:"This payment cannot be verified as a live Paystack transaction."},409);
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference));
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)
@@ -526,9 +540,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(existing?.status==="paid")return json({error:"Your application payment is already confirmed and is awaiting activation."},409);
     if(existing?.status==="pending"&&existing.checkout_url)return json({ok:true,authorization_url:existing.checkout_url,reference:existing.provider_reference,currency,amount_minor:amount,reused:true});
     const reference="DVPARTNER"+crypto.randomUUID().replaceAll("-","").slice(0,24);
-    const {data:application,error:insertError}=await privateDb.from("developer_partner_applications").insert({user_id:userId,email,currency,amount_minor:amount,status:"pending",provider_reference:reference}).select("id").single();
+    const {data:application,error:insertError}=await privateDb.from("developer_partner_applications").insert({user_id:userId,email,currency,amount_minor:amount,status:"pending",provider:isTestAccount?"test":"paystack",provider_reference:reference,is_test:isTestAccount}).select("id").single();
     if(insertError)return json({error:"Could not create your application."},500);
     const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"");
+    if(isTestAccount){
+      await audit("developer.partner_test_application_started","developer_partner_application",application.id,{currency,amount_minor:amount});
+      return json({ok:true,application_id:application.id,authorization_url:appUrl+"/?partner_payment="+encodeURIComponent(reference),reference,currency,amount_minor:amount,simulated:true});
+    }
     try{
       const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({email,amount,currency,reference,callback_url:appUrl+"/?partner_payment="+encodeURIComponent(reference),metadata:{platform:"DEVPAGES",purpose:"developer_partner_application",application_id:application.id,user_id:userId}})});
       const {error:saveError}=await privateDb.from("developer_partner_applications").update({checkout_url:checkout.authorization_url}).eq("id",application.id);
@@ -549,6 +567,16 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(error||!application)return json({error:"Application payment not found."},404);
     if(application.user_id!==userId&&!isAdmin)return json({error:"This application belongs to another account."},403);
     if(application.status==="approved")return json({ok:true,status:application.status,role:"developer"});
+    if(application.is_test===true && application.provider==="test" && isTestAccount && application.email==="trademonarchofficial@gmail.com"){
+      const {error:updateError}=await privateDb.from("developer_partner_applications").update({status:"approved",paid_at:new Date().toISOString(),approved_at:new Date().toISOString()}).eq("id",application.id).eq("is_test",true);
+      if(updateError)return json({error:"Test payment recorded but application activation failed."},500);
+      const {error:roleError}=await db.from("user_roles").upsert({user_id:application.user_id,role:"developer",granted_by:application.user_id},{onConflict:"user_id,role"});
+      if(roleError)return json({error:"Test payment is confirmed, but partner activation needs administrator attention."},500);
+      const {data:profile}=await db.from("profiles").select("full_name,email").eq("id",application.user_id).maybeSingle();
+      await privateDb.from("partner_profiles").upsert({id:application.user_id,display_name:profile?.full_name||application.email.split("@")[0],contact_email:application.email},{onConflict:"id"});
+      await audit("developer.partner_test_application_approved","developer_partner_application",application.id,{currency:application.currency,amount_minor:application.amount_minor});
+      return json({ok:true,status:"approved",role:"developer",simulated:true});
+    }
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference));
       if(verified.status!=="success"||Number(verified.amount)!==Number(application.amount_minor)||verified.currency!==application.currency)return json({error:"Payment verification did not match the required amount and currency."},409);
