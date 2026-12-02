@@ -1,3 +1,5 @@
+const DEFAULT_SUPABASE_URL = "https://xkkczzhjffocfywjlukr.supabase.co";
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN";
 export const PROMO_START = "2026-11-27T23:00:00.000Z";
 export const PROMO_END = "2027-01-15T23:00:00.000Z";
 export const PROMO_ACCESS_END = "2027-01-15T23:00:00.000Z";
@@ -6,8 +8,10 @@ export const RENEWAL_AMOUNT = 550000;
 export const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 export async function getUser(request, env) {
   const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!token || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return null;
-  const response = await fetch(env.SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/user", { headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: "Bearer " + token } });
+  if (!token) return null;
+  const supabaseUrl = env.SUPABASE_URL || DEFAULT_SUPABASE_URL;
+  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+  const response = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", { headers: { apikey: publishableKey, Authorization: "Bearer " + token } });
   if (!response.ok) return null;
   return response.json();
 }
