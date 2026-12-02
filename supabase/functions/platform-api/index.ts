@@ -339,7 +339,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(amount+already>Number(payment.amount_minor))return json({error:"Refund exceeds the remaining refundable amount.",remaining_minor:Number(payment.amount_minor)-already},400);
     try{
       const result=await paystackRequest("/refund",{method:"POST",body:JSON.stringify({transaction:payment.provider_reference,amount,currency:payment.currency,customer_note:reason,merchant_note:"DEVPAGES refund"})});
-      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:String(result.transaction?.reference||payment.provider_reference),amount_minor:amount,currency:payment.currency,status:"pending",reason}).select("id,status").single();
+      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:String(result.reference||""),amount_minor:amount,currency:payment.currency,status:"pending",reason}).select("id,status").single();
       if(saveError)return json({error:"Paystack accepted the refund but DEVPAGES could not save its record. Contact support before retrying."},500);
       await audit("billing.refund_requested","refund",refund.id,{payment_id:payment.id,amount_minor:amount,currency:payment.currency});
       return json({ok:true,refund});
