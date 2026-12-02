@@ -60,7 +60,7 @@ Deno.serve(async (req: Request) => {
   const refundReference = String(data.refund_reference || "");
   const transactionReference = String(data.transaction_reference || "");
   const eventKey = eventType + ":" + (eventType.startsWith("refund.")
-    ? (refundReference || (transactionReference + ":" + String(data.amount || "")) || await sha256(raw))
+    ? (refundReference || await sha256(raw))
     : (reference || await sha256(raw)));
   const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const privateDb = db.schema("private");
