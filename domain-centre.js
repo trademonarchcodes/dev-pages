@@ -55,7 +55,7 @@ const markup=(id)=>{
  const p=livePrices[tld];
  const price=root.querySelector('[data-price="'+tld+'"]');
  const renewal=root.querySelector('[data-renewal="'+tld+'"]');
- if(!p||!p.first_year_ngn){price.textContent="Live quote unavailable";renewal.textContent="Try again later or request a quote.";return;}
+ if(!p||!p.first_year_ngn){price.textContent="Live quote unavailable";renewal.textContent=p?.note||"Registrar price unavailable. Please try again later.";return;}
  price.textContent=money(p.first_year_ngn/1500,currency)+" / year";
  renewal.textContent="Annual renewal: "+money(p.renewal_year_ngn/1500,currency)+" · includes ₦5,000 DEVPAGES margin";
  });
