@@ -89,7 +89,7 @@ export async function onRequestGet({ request, env }) {
 
 export async function onRequestPost({ request, env }) {
   try {
-    const token = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "");
+    const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
     if (!token) return json({ error: "Please sign in again." }, 401);
     const user = await getUser(request, env);
     if (!user?.id) return json({ error: "Your sign-in session has expired. Please sign in again." }, 401);
@@ -98,17 +98,17 @@ export async function onRequestPost({ request, env }) {
 
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object") return json({ error: "Please provide your developer profile details." }, 400);
-    const displayName = String(body.display_name || "").trim().replace(/\\s+/g, " ").slice(0, 40);
+    const displayName = String(body.display_name || "").trim().replace(/\s+/g, " ").slice(0, 40);
     const bio = String(body.bio || "").trim().slice(0, 600);
     let website = body.website_url ? String(body.website_url).trim().slice(0, 300) : null;
     const avatar = body.avatar_url ? String(body.avatar_url).trim().slice(0, 1000) : null;
     if (displayName.length < 2) return json({ error: "Developer name must contain at least 2 characters." }, 400);
-    if (website && !/^https?:\\/\\/[^\\s]+\\.[^\\s]+$/i.test(website)) return json({ error: "Enter a valid portfolio URL." }, 400);
-    if (avatar && !avatar.startsWith((env.SUPABASE_URL || SUPABASE_URL).replace(/\\/$/, "") + "/storage/v1/object/public/developer-avatars/")) {
+    if (website && !/^https?:\/\/[^\s]+\\.[^\s]+$/i.test(website)) return json({ error: "Enter a valid portfolio URL." }, 400);
+    if (avatar && !avatar.startsWith((env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "") + "/storage/v1/object/public/developer-avatars/")) {
       return json({ error: "The profile image URL is not valid." }, 400);
     }
 
-    const base = (env.SUPABASE_URL || SUPABASE_URL).replace(/\\/$/, "");
+    const base = (env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "");
     const headers = { apikey: serviceKey, Authorization: "Bearer " + serviceKey, Accept: "application/json" };
     const selectUrl = base + "/rest/v1/developer_profiles?select=id,slug&id=eq." + encodeURIComponent(user.id) + "&limit=1";
     const existingResponse = await fetch(selectUrl, { headers, cache: "no-store" });
