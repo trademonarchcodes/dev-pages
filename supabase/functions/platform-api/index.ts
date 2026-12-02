@@ -548,7 +548,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:application,error}=await privateDb.from("developer_partner_applications").select("*").eq("provider_reference",reference).maybeSingle();
     if(error||!application)return json({error:"Application payment not found."},404);
     if(application.user_id!==userId&&!isAdmin)return json({error:"This application belongs to another account."},403);
-    if(["paid","approved"].includes(application.status))return json({ok:true,status:application.status,role:"developer"});
+    if(application.status==="approved")return json({ok:true,status:application.status,role:"developer"});
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference));
       if(verified.status!=="success"||Number(verified.amount)!==Number(application.amount_minor)||verified.currency!==application.currency)return json({error:"Payment verification did not match the required amount and currency."},409);
