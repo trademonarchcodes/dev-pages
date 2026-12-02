@@ -740,6 +740,19 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }
   }
 
+  if (action === "list-project-deployments") {
+    const projectId = String(input.project_id || "");
+    if (!projectId) return json({ error: "Project ID is required" }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    const { data, error } = await privateDb.from("deployments")
+      .select("id,status,provider_deployment_id,deployment_url,error_summary,started_at,completed_at,created_at")
+      .eq("project_id", projectId).order("created_at", { ascending: false }).limit(20);
+    if (error) return json({ error: "Could not load deployment history: " + error.message }, 500);
+    return json({ deployments: data || [] });
+  }
+
   if (action === "refresh-deployment") {
     const deploymentId = String(input.deployment_id || "");
     if (!deploymentId) return json({ error: "Deployment ID is required" }, 400);
