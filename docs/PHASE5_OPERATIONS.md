@@ -15,6 +15,17 @@ Phase 5 implementation is in progress. Do not enable live payments, invite produ
 
 The limiter is a baseline abuse-control layer, not a replacement for provider-side fraud controls, CAPTCHA on public signup, or tailored limits for future public unauthenticated endpoints. CI is a source-validation gate only; it does not prove Edge Function deployment, Cloudflare publishing, provider connectivity or browser acceptance.
 
+## Isolated designated test account
+
+- The exact authenticated email `trademonarchofficial@gmail.com` is the only account eligible for simulated payment settlement. The Admin identity remains `devlyonofficial@gmail.com`; it does not receive the payment bypass.
+- Hosting checkout creates normal order, subscription and payment records, marks the payment provider as `test`, sets `is_test=true`, and settles the subscription through a server-only database function. No Paystack initialization or charge is sent for this account.
+- Developer Partner application checkout creates an application record marked `is_test=true` and activates the role only through the server-side test verification branch.
+- Client payment records created by the designated account are also marked `is_test=true`.
+- Test refunds against simulated hosting payments are recorded as successful test refunds without calling Paystack. Genuine Paystack refunds continue through the provider API.
+- Internal test markers are removed from the Admin billing API response; customer-facing payment views do not show test-mode labels. Test payment rows are displayed with the ordinary Paystack presentation.
+- Test records are scoped by explicit `is_test=true` flags on payments, orders, partner applications, client payment records and refunds. Any later cleanup must target only these flagged rows and preserve genuine rows. No test records have been purged.
+- This is not a global sandbox switch. Any other email continues through the normal Paystack path.
+
 ## Provider configuration checklist
 
 Configure secrets only in Supabase Edge Function secrets. Never commit them or put them in browser `VITE_*` variables.
