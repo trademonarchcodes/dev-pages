@@ -1,0 +1,86 @@
+# Phase 5 — Security, operations and release preparation
+
+## Current release posture
+
+Phase 5 implementation is in progress. Do not enable live payments, invite production Developer Partners for live lead distribution, or describe the platform as production-tested until the integrated acceptance plan has passed.
+
+## Security hardening implemented
+
+- The authenticated `platform-api` Edge Function applies atomic database-backed limits per user: 180 requests per 60 seconds globally and 40 requests per 60 seconds per action.
+- Rate-limit counters live in the non-exposed `private` schema. End-user roles have no table or function privileges; only `service_role` can call the limiter.
+- Rate limiting is shared across Edge Function instances through a PostgreSQL upsert, rather than process memory.
+- Rejected requests return HTTP 429 and `Retry-After: 60`. If the limiter database call fails, the API fails closed with HTTP 503.
+- The limiter stores user/action bucket identifiers, not client IP addresses.
+- The `platform-api` function remains JWT-protected.
+
+The limiter is a baseline abuse-control layer, not a replacement for provider-side fraud controls, CAPTCHA on public signup, or tailored limits for future public unauthenticated endpoints.
+
+## Provider configuration checklist
+
+Configure secrets only in Supabase Edge Function secrets. Never commit them or put them in browser `VITE_*` variables.
+
+- [ ] `BOOTSTRAP_ADMIN_EMAIL`: verified email for one-time first-admin bootstrap.
+- [ ] `CLOUDFLARE_ACCOUNT_ID` and least-privilege `CLOUDFLARE_API_TOKEN`: Pages project and deployment operations.
+- [ ] `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET` and `GITHUB_TOKEN_ENCRYPTION_KEY`: OAuth credentials, independent random secrets of at least 32 characters for state signing and token encryption.
+- [ ] `DEVPAGES_APP_URL`: canonical application origin; GitHub OAuth callback must be `<DEVPAGES_APP_URL>/auth/github/callback`.
+- [ ] `PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET`: begin with Paystack test credentials.
+- [ ] `PAYSTACK_ENABLED_CURRENCIES=NGN`: keep USD disabled until the merchant account's USD capability is confirmed and a successful USD sandbox flow is accepted.
+- [ ] `BILLING_CRON_SECRET`: independent random secret of at least 32 characters.
+- [ ] Paystack webhook URL: `https://xkkczzhjffocfywjlukr.supabase.co/functions/v1/paystack-webhook`.
+- [ ] Daily scheduled POST to `https://xkkczzhjffocfywjlukr.supabase.co/functions/v1/billing-maintenance` with `x-devpages-cron-secret`.
+- [ ] Verify GitHub OAuth callback and Cloudflare Pages permissions before enabling those flows.
+
+Do not switch Paystack to live credentials until sandbox acceptance, reconciliation and refund checks are complete.
+
+## Backup and restore procedure
+
+### Database
+
+1. Confirm the Supabase project's backup/PITR entitlement and retention in the Supabase dashboard; do not assume a retention period from the application.
+2. Before a schema migration or release, confirm a recent successful backup exists and record its timestamp.
+3. For an incident, pause risky write operations and record the incident time and affected release.
+4. Use Supabase's supported dashboard restore/PITR workflow to restore to a recovery point. For a full project restore, follow the dashboard's project restore procedure and verify the resulting project is healthy.
+5. If restoring into a separate project, apply the reviewed migration history and restore the required data using Supabase-supported backup tooling. Reconfigure secrets separately; secrets are not database rows.
+6. Verify Auth users, roles, project ownership, subscriptions, payment references, ledger balance and storage object availability before reconnecting the application.
+7. Never test restore against the only production database. Schedule a separate restore drill before launch and record the outcome.
+
+### Website source and deployments
+
+1. Keep the source ZIP and GitHub repository connection associated with each website project.
+2. To roll back application code, revert the offending Git commit on `main`; the connected Cloudflare Pages integration builds the new commit.
+3. To roll back a customer website, redeploy its last known-good saved source upload from the project deployment history.
+4. Verify the Cloudflare deployment reaches success and that the expected `.pages.dev` address serves the restored version.
+5. Do not delete previous source uploads or deployment records during incident response.
+
+### Secrets and credentials
+
+- Store provider credentials only in Supabase Edge Function secrets or the relevant provider dashboard.
+- Rotate a compromised credential at its provider, update the Supabase secret, redeploy/restart the affected function if required, and revoke the old credential.
+- Never put service-role keys, Paystack secret keys, GitHub client secrets, OAuth encryption keys or cron secrets in GitHub, browser bundles, issue comments or chat messages.
+
+## Deployment and rollback
+
+- The working branch is `main`; commits trigger the connected Cloudflare Pages build.
+- GitHub Actions validates TypeScript and production build output.
+- Supabase migrations are forward-only production changes. Prefer additive changes; for a faulty migration, write a corrective migration rather than manually editing migration history.
+- Edge Function releases are versioned. Keep the prior source commit available so the previous function version can be redeployed if a new version causes a regression.
+- A successful GitHub build is not proof of successful Cloudflare publishing or browser acceptance.
+- Do not create a release-candidate tag until Phase 4 implementation, Phase 5 security/configuration documentation and the required deployment gates are complete.
+
+## Release checklist
+
+- [ ] Latest GitHub Actions build and typecheck pass.
+- [ ] Supabase migration history matches reviewed repository migrations.
+- [ ] Security advisor warnings are reviewed; private-schema RLS-without-policy informational findings are expected because those tables are service-role-only.
+- [ ] Provider secrets are configured securely; no live Paystack credentials until sandbox acceptance.
+- [ ] Cloudflare and GitHub OAuth provider permissions are least-privilege.
+- [ ] Billing maintenance schedule and webhook configuration are confirmed.
+- [ ] Backup timestamp and restore procedure are confirmed; a separate restore drill is recorded.
+- [ ] Integrated acceptance plan passes across customer, Developer Partner and admin roles, including negative authorization, payment and failure cases.
+- [ ] Implementation freeze is declared and a release-candidate tag is created.
+
+## Known boundaries
+
+- The rate limiter currently applies to authenticated `platform-api` requests. Public signup and provider webhooks use separate controls and must retain their own abuse/signature protections.
+- The database limiter is fail-closed: if its SQL function is unavailable, platform API calls return 503 rather than bypassing request protection.
+- Full acceptance tests are intentionally not run during Phase 5; they remain the final integrated test session after all implementation phases are complete.
