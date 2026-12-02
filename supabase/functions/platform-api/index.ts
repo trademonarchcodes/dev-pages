@@ -19,7 +19,7 @@ const safeZipPath = (name: string) => {
     !parts.some((part) => part === ".git" || part === "node_modules" || /^\.env($|\.)/i.test(part));
 };
 
-const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
+const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder = true) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
   const output: Array<{ path: string; bytes: Uint8Array }> = [];
   let opened = 0;
   let completed = 0;
@@ -43,7 +43,7 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
         for (const file of output) file.path = file.path.slice(prefix.length);
       }
     }
-    if (!output.some((file) => file.path.toLowerCase() === "index.html")) {
+    if (requireIndex && !output.some((file) => file.path.toLowerCase() === "index.html")) {
       failed = true;
       reject(new Error("ZIP must contain index.html at its root"));
       return;
@@ -530,7 +530,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         return json({ error: "Could not retrieve the current website or update archive" }, 500);
       }
       const baseFiles = await unzipWebsite(new Uint8Array(await baseDownload.data.arrayBuffer()));
-      const updateFiles = await unzipWebsite(new Uint8Array(await updateDownload.data.arrayBuffer()));
+      const updateFiles = await unzipWebsite(new Uint8Array(await updateDownload.data.arrayBuffer()), false, false);
       const merged = new Map<string, Uint8Array>();
       for (const file of baseFiles) merged.set(file.path, file.bytes);
       for (const file of updateFiles) merged.set(file.path, file.bytes);
@@ -617,12 +617,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       }
 
       let cfProject: any;
+      let createdInThisRequest = false;
       try {
         cfProject = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug, "GET");
+        if (!project.cloudflare_project_id || project.cloudflare_project_id !== cfProject.id) {
+          throw new Error("CF:409:This Pages address is already provisioned and is not linked to this DEVPAGES project");
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         if (!message.startsWith("CF:404:")) throw error;
         cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: "main" });
+        createdInThisRequest = true;
       }
 
       // Cloudflare requires a short-lived Pages upload JWT for asset-store operations.
@@ -683,7 +688,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const path=String(input.storage_path||"");
     const filename=String(input.original_filename||"");
     const size=Number(input.file_size_bytes);
-    if(!projectId||!path.startsWith(userId+"/"+projectId+"/")||!filename.toLowerCase().endsWith(".zip")||!Number.isSafeInteger(size)||size<=0||size>52428800)
+    if(!projectId||!path.startsWith(userId+"/"+projectId+"/")||path.split("/").length!==3||path.includes("..")||path.includes("\\")||!filename.toLowerCase().endsWith(".zip")||filename.length>240||!Number.isSafeInteger(size)||size<=0||size>52428800)
       return json({error:"Invalid upload metadata or ZIP exceeds the 50 MB limit"},400);
     const {data:project}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
     if(!project||project.owner_id!==userId)return json({error:"Project not found"},404);
