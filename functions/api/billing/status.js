@@ -35,6 +35,11 @@ export async function onRequestGet({ request, env }) {
     const paymentResult = await env.DB.prepare(
       "SELECT reference, domain_id, purpose, amount_kobo, currency, status, paid_at, created_at FROM domain_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
     ).bind(user.id).all();
+    // Custom registrar purchases are stored in domain_orders, separately from
+    // DEVPAGES hosting setup/renewal payments.
+    const domainOrderSummary = await env.DB.prepare(
+      "SELECT COUNT(*) AS total_count, SUM(CASE WHEN status IN ('paid','registered') THEN 1 ELSE 0 END) AS registered_count FROM domain_orders WHERE user_id = ?"
+    ).bind(user.id).first();
     const hostingAccountsResult = await env.DB.prepare(
       "SELECT id, label, account_id, status, is_default FROM devcloud_accounts ORDER BY created_at ASC"
     ).all();
@@ -57,6 +62,10 @@ export async function onRequestGet({ request, env }) {
       promotion: promoEligible ? { active: now < new Date(PROMO_ACCESS_END).getTime(), ends_at: PROMO_ACCESS_END } : { active: false, ends_at: null },
       pricing: { setup_ngn: 16000, renewal_ngn: 5500, cycle_days: 30, currency: "NGN" },
       domains,
+      domain_order_summary: {
+        total_count: Number(domainOrderSummary?.total_count || 0),
+        registered_count: Number(domainOrderSummary?.registered_count || 0)
+      },
       payment_history: paymentResult.results || []
     });
   } catch (error) {
