@@ -462,7 +462,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     ]);
     const err=[agreements,payments,remittances].find((x:any)=>x.error);
     if(err)return json({error:"Could not load developer financial records."},500);
-    return json({agreements:agreements.data||[],client_payments:payments.data||[],remittances:remittances.data||[]});
+    return json({agreements:agreements.data||[],client_payments:(payments.data||[]).map((p:any)=>{const {is_test,...display}=p;return display;}),remittances:remittances.data||[]});
   }
 
   if (action === "admin-list-developer-finance") {
@@ -474,7 +474,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     ]);
     const err=[agreements,payments,remittances].find((x:any)=>x.error);
     if(err)return json({error:"Could not load developer finance records."},500);
-    return json({agreements:agreements.data||[],client_payments:payments.data||[],remittances:remittances.data||[]});
+    return json({agreements:agreements.data||[],client_payments:(payments.data||[]).map((p:any)=>{const {is_test,...display}=p;return display;}),remittances:remittances.data||[]});
   }
 
   if (action === "admin-update-partner") {
