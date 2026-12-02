@@ -158,4 +158,25 @@
 
   setPage(window.location.hash.slice(1), false);
   root.classList.add("dashboard-controls-ready");
+
+  // Final watchdog only: if the data module never starts, replace the static
+  // HTML loader with a recoverable error instead of leaving an endless spinner.
+  window.setTimeout(function () {
+    const panel = $("member-domain-orders");
+    if (!panel || !panel.isConnected || !panel.querySelector(".billing-loader")) return;
+    panel.replaceChildren();
+    const state = document.createElement("div");
+    state.className = "billing-state billing-state-error";
+    const heading = document.createElement("strong");
+    heading.textContent = "Domain orders could not be loaded";
+    const copy = document.createElement("p");
+    copy.textContent = "The dashboard data script did not finish. Your saved records have not been changed.";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "billing-refresh-button";
+    retry.textContent = "↻ Reload dashboard";
+    retry.addEventListener("click", function () { window.location.reload(); });
+    state.append(heading, copy, retry);
+    panel.append(state);
+  }, 15000);
 })();
