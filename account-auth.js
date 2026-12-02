@@ -687,12 +687,16 @@ async function loadBillingStatus(user) {
     if (welcome) welcome.hidden = false;
     if (dashNote) dashNote.hidden = false;
     if (authMessage) authMessage.hidden = false;
+    const hasWebsiteHistory = Array.isArray(payload.domains) && payload.domains.length > 0;
     const websitesEmpty = $("websites-empty-state");
     if (websitesEmpty) {
-      websitesEmpty.hidden = hostingReady;
+      // Hosting health controls live management actions, not access to a
+      // customer's saved website history. Never hide historical records just
+      // because the Cloudflare connection is temporarily unavailable.
+      websitesEmpty.hidden = hostingReady || hasWebsiteHistory;
       const copy = websitesEmpty.querySelector("p");
       if (copy) copy.textContent = !hostingReady
-        ? "Managed hosting is not connected yet: " + hostingDiagnostic + " Your websites cannot be listed until the Cloudflare hosting connection is active."
+        ? "Your saved website history is shown here when available. Live hosting actions are waiting for the Cloudflare connection."
         : "Your website projects will appear here.";
       let retry = websitesEmpty.querySelector("[data-retry-hosting]");
       if (!hostingReady && !retry) {
@@ -706,10 +710,10 @@ async function loadBillingStatus(user) {
         websitesEmpty.append(retry);
       } else if (hostingReady && retry) retry.remove();
     }
-    for (const sectionId of ["projects-card","domains-section"]) {
-      const section = $(sectionId);
-      if (section) section.hidden = !hostingReady;
-    }
+    const projectsCard = $("projects-card");
+    if (projectsCard) projectsCard.hidden = !hostingReady;
+    const domainsSection = $("domains-section");
+    if (domainsSection) domainsSection.hidden = !(hostingReady || hasWebsiteHistory);
     if (paymentsSection) paymentsSection.hidden = false;
     if (domainForm) {
       for (const control of domainForm.elements) control.disabled = !hostingReady;
