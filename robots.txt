@@ -1,7 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /admin.html
-Disallow: /account.html
-Disallow: /api/
-
-Sitemap: https://devpagesdomain.pages.dev/sitemap.xml
