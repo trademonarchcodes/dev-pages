@@ -11,9 +11,11 @@ create table if not exists private.developer_partner_applications(
  created_at timestamptz not null default now(),
  paid_at timestamptz,
  approved_at timestamptz,
- unique(user_id,status) deferrable initially immediate
 );
 alter table private.developer_partner_applications enable row level security;
 revoke all on table private.developer_partner_applications from public,anon,authenticated;
 grant all on table private.developer_partner_applications to service_role;
 create index if not exists developer_partner_applications_user_idx on private.developer_partner_applications(user_id,created_at desc);
+
+alter table private.developer_partner_applications drop constraint if exists developer_partner_applications_user_id_status_key;
+create unique index if not exists developer_partner_applications_one_open_per_user_uidx on private.developer_partner_applications(user_id) where status in ('pending','paid');
