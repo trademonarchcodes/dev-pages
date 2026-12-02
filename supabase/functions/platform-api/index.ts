@@ -21,28 +21,61 @@ const safeZipPath = (name: string) => {
 
 const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
   const output: Array<{ path: string; bytes: Uint8Array }> = [];
-  let opened = 0, completed = 0, totalBytes = 0, failed = false, finished = false, rootPrefix = "";
+  let opened = 0;
+  let completed = 0;
+  let totalBytes = 0;
+  let failed = false;
+  let finished = false;
+  let rootPrefix = "";
+
   const finish = () => {
-    if (failed) return;
-    if (finished) return;\n    if (!opened || completed !== opened) { failed = true; reject(new Error("ZIP archive is empty or incomplete")); return; }\n    finished = true;
-    if (!output.some((f) => f.path.toLowerCase() === "index.html")) { failed = true; reject(new Error("ZIP must contain index.html at its root")); return; }
+    if (failed || finished) return;
+    if (!opened || completed !== opened) {
+      failed = true;
+      reject(new Error("ZIP archive is empty or incomplete"));
+      return;
+    }
+    if (!output.some((file) => file.path.toLowerCase() === "index.html")) {
+      failed = true;
+      reject(new Error("ZIP must contain index.html at its root"));
+      return;
+    }
+    finished = true;
     resolve(output);
   };
+
   const unzip = new Unzip((file) => {
     opened++;
-    const path = file.name;
-    const isDirectory = path.endsWith("/");
-    if (!isDirectory && !safeZipPath(path)) { failed = true; reject(new Error("ZIP contains an unsafe or unsupported file path")); return; }
+    const rawPath = file.name;
+    if (opened === 1 && rawPath.endsWith("/") && rawPath.split("/").filter(Boolean).length === 1) {
+      rootPrefix = rawPath;
+    }
+    const path = rootPrefix && rawPath.startsWith(rootPrefix) ? rawPath.slice(rootPrefix.length) : rawPath;
+    const isDirectory = rawPath.endsWith("/") || path.length === 0;
+    const normalizedPath = isDirectory ? path.replace(/\/$/, "") : path;
+
+    if (opened > 2000 || (normalizedPath && !safeZipPath(normalizedPath))) {
+      failed = true;
+      reject(new Error("ZIP contains too many entries or an unsafe file path"));
+      return;
+    }
+
     const chunks: Uint8Array[] = [];
     let fileBytes = 0;
     file.ondata = (error, chunk, final) => {
       if (failed) return;
-      if (error) { failed = true; reject(error); return; }
+      if (error) {
+        failed = true;
+        reject(error);
+        return;
+      }
       if (!isDirectory && chunk?.length) {
         fileBytes += chunk.length;
         totalBytes += chunk.length;
-        if (fileBytes > 15 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024 || opened > 2000) {
-          failed = true; reject(new Error("ZIP exceeds the safe extraction limits")); return;
+        if (fileBytes > 15 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024) {
+          failed = true;
+          reject(new Error("ZIP exceeds the safe extraction limits"));
+          return;
         }
         chunks.push(chunk);
       }
@@ -50,7 +83,10 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
         if (!isDirectory) {
           const bytes = new Uint8Array(fileBytes);
           let offset = 0;
-          for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
+          for (const part of chunks) {
+            bytes.set(part, offset);
+            offset += part.length;
+          }
           output.push({ path, bytes });
         }
         completed++;
@@ -59,10 +95,22 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
     };
     file.start();
   });
+
   unzip.register(UnzipInflate);
   unzip.register(UnzipPassThrough);
-  try { unzip.push(archive, true); } catch (error) { failed = true; reject(error); return; }
-  setTimeout(() => { if (!failed && !finished) { failed = true; reject(new Error("ZIP extraction timed out or archive is incomplete")); } }, 15000);
+  try {
+    unzip.push(archive, true);
+  } catch (error) {
+    failed = true;
+    reject(error);
+    return;
+  }
+  setTimeout(() => {
+    if (!failed && !finished) {
+      failed = true;
+      reject(new Error("ZIP extraction timed out or archive is incomplete"));
+    }
+  }, 15000);
 });
 
 const contentTypeFor = (path: string) => {
