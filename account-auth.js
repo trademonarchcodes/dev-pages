@@ -1529,7 +1529,10 @@ $("refresh-member-orders")?.addEventListener("click", async event => {
   button.textContent = "↻ Refreshing…";
   try {
     const { data } = await getAccountSession();
-    await loadMemberDomainOrders(data?.session?.user);
+    if (!data.session?.user) throw new Error("Your session has expired. Please sign in again.");
+    await loadMemberDomainOrders(data.session.user);
+  } catch (error) {
+    showMessage(error.message || "Could not refresh your domain orders.", "error");
   } finally {
     button.disabled = false;
     button.textContent = "↻ Refresh";
