@@ -23,7 +23,7 @@ The limiter is a baseline abuse-control layer, not a replacement for provider-si
 - Client payment records created by the designated account are also marked `is_test=true`.
 - Test refunds against simulated hosting payments are recorded as successful test refunds without calling Paystack. Genuine Paystack refunds continue through the provider API.
 - Internal test markers are removed from the Admin billing API response; customer-facing payment views do not show test-mode labels. Test payment rows are displayed with the ordinary Paystack presentation.
-- Test records are scoped by explicit `is_test=true` flags on payments, orders, partner applications, client payment records and refunds. Any later cleanup must target only these flagged rows and preserve genuine rows. No test records have been purged.
+- Test records are scoped by explicit `is_test=true` flags on payments, orders, partner applications, client payment records and refunds. API responses for both member and Admin finance dashboards omit this internal marker; the Admin hosting billing response also masks the test provider as Paystack for ordinary display. Any later cleanup must target only these flagged rows and preserve genuine rows. No test records have been purged.
 - This is not a global sandbox switch. Any other email continues through the normal Paystack path.
 
 ## Provider configuration checklist
