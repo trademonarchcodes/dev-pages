@@ -52,6 +52,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!target || !["customer","developer","partner","admin"].includes(role)) return json({ error: "Invalid user or role" }, 400);
     const { error } = await db.from("user_roles").upsert({ user_id: target, role, granted_by: userId }, { onConflict: "user_id,role" });
     if (error) return json({ error: error.message }, 400);
+    if(role==="partner"){
+      const {data:profile}=await db.from("profiles").select("full_name,email").eq("id",target).maybeSingle();
+      await privateDb.from("partner_profiles").upsert({id:target,display_name:profile?.full_name||profile?.email||"Partner",contact_email:profile?.email||null},{onConflict:"id"});
+    }
     await audit("role.granted", "user", target, { role });
     return json({ ok: true });
   }
@@ -159,6 +163,41 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(error||!data)return json({error:error?.message||"Remittance is no longer pending"},400);
     await audit("admin.remittance_"+decision,"developer_remittance",id,{amount_minor:data.amount_minor,currency:data.currency});
     return json({ok:true,status:decision});
+  }
+
+
+  if (action === "create-partner-lead") {
+    if (!roles.includes("partner")) return json({error:"Partner access required"},403);
+    const business=String(input.business_name||"").trim();
+    if(!business)return json({error:"Business name is required"},400);
+    const {data,error}=await privateDb.from("partner_leads").insert({
+      partner_id:userId,business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
+      contact_phone:String(input.contact_phone||"").slice(0,40)||null,website_url:String(input.website_url||"").slice(0,500)||null,
+      notes:String(input.notes||"").slice(0,2000)||null
+    }).select("id,business_name,status,created_at").single();
+    if(error)return json({error:error.message},400);
+    await audit("partner.lead_created","partner_lead",data.id);
+    return json({ok:true,lead:data});
+  }
+
+  if (action === "list-partner-leads") {
+    if (!roles.includes("partner") && !isAdmin) return json({error:"Partner or administrator access required"},403);
+    let query=privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(100);
+    if(!isAdmin)query=query.eq("partner_id",userId);
+    const {data,error}=await query;
+    if(error)return json({error:error.message},400);
+    return json({leads:data||[]});
+  }
+
+  if (action === "update-partner-lead") {
+    if (!isAdmin) return json({error:"Administrator access required"},403);
+    const leadId=String(input.lead_id||"");
+    const status=String(input.status||"");
+    if(!leadId||!["new","contacted","qualified","converted","closed"].includes(status))return json({error:"Invalid lead status"},400);
+    const {data,error}=await privateDb.from("partner_leads").update({status}).eq("id",leadId).select("id,status").maybeSingle();
+    if(error||!data)return json({error:error?.message||"Lead not found"},404);
+    await audit("admin.partner_lead_status_updated","partner_lead",leadId,{status});
+    return json({ok:true,lead:data});
   }
 
   return json({error:"Unknown action"},400);
