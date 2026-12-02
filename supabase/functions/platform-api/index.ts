@@ -631,6 +631,24 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ok:true,lead:data});
   }
 
+  if (action === "admin-create-partner-lead") {
+    if(!isAdmin)return json({error:"Administrator access required"},403);
+    const partnerId=String(input.partner_id||"");
+    const business=String(input.business_name||"").trim();
+    if(!partnerId||!business)return json({error:"Choose a Developer Partner and enter a business name"},400);
+    const {data:memberRole,error:roleError}=await db.from("user_roles").select("role").eq("user_id",partnerId).eq("role","developer").maybeSingle();
+    if(roleError||!memberRole)return json({error:"Selected account is not a Developer Partner"},400);
+    const {data,error}=await privateDb.from("partner_leads").insert({
+      partner_id:partnerId,business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
+      contact_phone:String(input.contact_phone||"").slice(0,40)||null,website_url:String(input.website_url||"").slice(0,500)||null,
+      notes:"Assigned by DEVPAGES administrator"
+    }).select("id,business_name,status,created_at,partner_id").single();
+    if(error)return json({error:error.message},400);
+    await audit("admin.lead_assigned_to_developer_partner","partner_lead",data.id,{partner_id:partnerId});
+    await db.from("notifications").insert({user_id:partnerId,title:"A new DEVPAGES lead was assigned to you",body:"A new business lead has been assigned to your Developer Partner workspace: "+business+". Open Leads to review and follow up.",channel:"in_app"});
+    return json({ok:true,lead:data});
+  }
+
   if (action === "list-partner-leads") {
     if (!isDeveloper && !isAdmin) return json({error:"Developer Partner or administrator access required"},403);
     let query=privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(100);
