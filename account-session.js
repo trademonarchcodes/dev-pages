@@ -28,11 +28,13 @@ function persistSession(session) {
 export async function getStoredAccountSession(timeoutMs = 8000) {
   const saved = readSavedAccountSession();
   const now = Date.now();
-  const expiresAt = Number(saved?.expires_at || 0) * 1000;
-  const hasKnownExpiry = Number.isFinite(expiresAt) && expiresAt > 0;
-  const usable = Boolean(saved?.access_token && (!hasKnownExpiry || expiresAt > now + 15000));
+  const expiryProvided = saved?.expires_at !== undefined && saved?.expires_at !== null && saved?.expires_at !== "";
+  const expiresAt = expiryProvided ? Number(saved.expires_at) * 1000 : null;
+  const hasKnownExpiry = !expiryProvided || (Number.isFinite(expiresAt) && expiresAt > 0);
+  const usable = Boolean(saved?.access_token && hasKnownExpiry &&
+    (expiresAt === null || expiresAt > now + 15000));
 
-  if (usable && (!hasKnownExpiry || expiresAt > now + 60000)) return saved;
+  if (usable && (expiresAt === null || expiresAt > now + 60000)) return saved;
   if (!saved?.refresh_token) {
     if (usable) return saved;
     throw new Error("Your sign-in session has expired. Please sign in again.");
