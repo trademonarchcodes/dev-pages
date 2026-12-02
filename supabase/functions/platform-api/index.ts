@@ -399,9 +399,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const expected = await githubStateSignature(payload);
       const a = new TextEncoder().encode(signature);
       const b = new TextEncoder().encode(expected);
-      if (a.length !== b.length || !crypto.subtle.timingSafeEqual) {
-        if (signature !== expected) return json({ error: "Invalid OAuth state signature" }, 403);
-      } else if (!crypto.subtle.timingSafeEqual(a, b)) return json({ error: "Invalid OAuth state signature" }, 403);
+      let difference = a.length ^ b.length;
+      for (let i = 0; i < Math.max(a.length, b.length); i++) difference |= (a[i] || 0) ^ (b[i] || 0);
+      if (difference !== 0) return json({ error: "Invalid OAuth state signature" }, 403);
       const stateData = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
       if (stateData.uid !== userId || !Number.isFinite(stateData.ts) || Date.now() - stateData.ts > 10 * 60 * 1000 || Date.now() < stateData.ts) {
         return json({ error: "OAuth state expired or belongs to another account" }, 403);
