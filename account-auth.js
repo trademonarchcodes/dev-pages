@@ -486,10 +486,6 @@ if ($("account-name")) {
           clearTimeout(timeout);
         }
       })();
-      // Secondary account panels load independently; none can keep the
-      // account identity or navigation in a permanent loading state.
-      void loadDeveloperProfile(user);
-      void Promise.allSettled([loadBillingStatus(user), loadPaymentHistory(user), loadMemberDomainOrders(user)]);
     }
   } catch (accountError) {
     console.error("DEVPAGES account initialisation failed:", accountError);
@@ -1274,18 +1270,6 @@ async function loadPaymentHistoryInternal(user) {
       String(summary.failed_count ?? 0) + " failed/other" +
       (summary.demo_count ? " · " + summary.demo_count + " simulated test records" : "");
     history.replaceChildren();
-    if (payload.demo_mode && payments.some(payment => payment.simulated)) {
-      const demoNotice = document.createElement("div");
-      demoNotice.className = "billing-state";
-      demoNotice.style.cssText = "margin-bottom:12px;border:1px dashed #4d83c8;background:#10213a";
-      const demoTitle = document.createElement("strong");
-      demoTitle.textContent = "TEST MODE · SIMULATED PAYMENT RECORDS";
-      const demoCopy = document.createElement("p");
-      demoCopy.textContent = "These sample transactions are for account testing only. No money was collected, and they are excluded from your real payment totals.";
-      demoNotice.append(demoTitle, demoCopy);
-      history.append(demoNotice);
-    }
-
     if (!payments.length) {
       const empty = document.createElement("div");
       empty.className = "billing-state";
@@ -1305,8 +1289,8 @@ async function loadPaymentHistoryInternal(user) {
       const row = document.createElement("article");
       row.className = "payment-history-card";
       const icon = document.createElement("span");
-      icon.className = "payment-history-icon " + (payment.simulated ? "is-pending" : payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      icon.textContent = payment.simulated ? "T" : payment.status === "success" ? "✓" : payment.status === "pending" ? "◷" : "↗";
+      icon.className = "payment-history-icon " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
+      icon.textContent = payment.status === "success" ? "✓" : payment.status === "pending" ? "◷" : "↗";
       icon.setAttribute("aria-hidden", "true");
 
       const main = document.createElement("div");
@@ -1342,10 +1326,8 @@ async function loadPaymentHistoryInternal(user) {
       amount.className = "payment-history-amount";
       amount.textContent = money(payment.amount_kobo);
       const status = document.createElement("span");
-      status.className = "payment-status-badge " + (payment.simulated ? "is-pending" : payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      status.textContent = payment.simulated
-        ? "TEST · Simulated " + (payment.status === "success" ? "success" : payment.status === "pending" ? "pending" : "failed")
-        : payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
+      status.className = "payment-status-badge " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
+      status.textContent = payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
       side.append(amount, status);
       row.append(icon, main, side);
 
