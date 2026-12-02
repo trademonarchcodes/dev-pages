@@ -1,0 +1,27 @@
+name: Members Dashboard Regression Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  member-dashboard-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check dashboard module syntax
+        run: |
+          node --input-type=module --check < account-session.js
+          node --input-type=module --check < account-auth.js
+          node --input-type=module --check < domain-centre.js
+          node --input-type=module --check < member-publisher.js
+          node --input-type=module --check < functions/api/billing/payments.js
+      - name: Run member dashboard regression tests
+        run: node --test tests/*.test.mjs
