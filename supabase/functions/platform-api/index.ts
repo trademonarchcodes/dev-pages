@@ -569,6 +569,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const ledger=await privateDb.rpc("post_developer_client_payment",{p_record_id:data.id});
     if(ledger.error){await privateDb.from("client_payment_records").delete().eq("id",data.id);return json({error:"Could not post the developer remittance obligation to the ledger: "+ledger.error.message},500);}
     await audit("developer.client_payment_recorded","client_payment_record",data.id,{amount_minor:amount,currency:agreement.currency,remittance_due_minor:due});
+    const {data:admins}=await db.from("user_roles").select("user_id").eq("role","admin");
+    if(admins?.length)await db.from("notifications").insert(admins.map((admin:any)=>({user_id:admin.user_id,title:"Developer Partner recorded a client payment",body:"A client payment was recorded for "+agreement.client_name+". Review the remittance obligation in the financial workspace.",channel:"in_app"})));
     return json({ok:true,payment_record_id:data.id,remittance_due_minor:due,currency:agreement.currency});
   }
 
@@ -590,6 +592,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }).select("id").single();
     if(error)return json({error:error.message},400);
     await audit("developer.remittance_submitted","developer_remittance",data.id,{amount_minor:amount,currency:record.currency});
+    const {data:admins}=await db.from("user_roles").select("user_id").eq("role","admin");
+    if(admins?.length)await db.from("notifications").insert(admins.map((admin:any)=>({user_id:admin.user_id,title:"Developer Partner submitted a remittance",body:"A remittance is awaiting receipt confirmation in the admin financial workspace.",channel:"in_app"})));
     return json({ok:true,remittance_id:data.id,status:"submitted"});
   }
 
