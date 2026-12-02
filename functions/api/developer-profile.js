@@ -1,39 +1,44 @@
 import { json, getUser } from "../_lib/billing.js";
 
 const SUPABASE_URL = "https://xkkczzhjffocfywjlukr.supabase.co";
+const PUBLISHABLE_KEY = "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN";
 
 export async function onRequestGet({ request, env }) {
   try {
+    const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    if (!token) return json({ error: "Please sign in again." }, 401);
     const user = await getUser(request, env);
-    if (!user?.id) return json({ error: "Please sign in again." }, 401);
-    const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!serviceKey) return json({ error: "Developer profile storage is not configured." }, 503);
-    const base = (env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "");
-    const headers = { apikey: serviceKey, Authorization: "Bearer " + serviceKey, Accept: "application/json" };
-    const select = "id,slug,display_name,bio,website_url,show_credit,avatar_url";
-    const url = base + "/rest/v1/developer_profiles?select=" + select + "&id=eq." + encodeURIComponent(user.id) + "&limit=1";
-    const response = await fetch(url, { headers, cache: "no-store" });
-    if (!response.ok) {
-      const detail = await response.text();
-      return json({ error: response.status === 404
-        ? "Developer profile table is not available. The profile database migration needs to be applied."
-        : "Developer profile storage returned HTTP " + response.status + ". " + detail.slice(0, 180) }, 502);
-    }
-    const rows = await response.json();
-    if (rows[0]) return json({ profile: rows[0] });
+    if (!user?.id) return json({ error: "Your sign-in session has expired. Please sign in again." }, 401);
 
-    const preferred = String(user.user_metadata?.preferred_developer_name || user.user_metadata?.full_name || user.email?.split("@")[0] || "Developer").trim().replace(/\s+/g, " ");
-    const baseSlug = preferred.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "developer";
-    const profile = { id: user.id, slug: baseSlug + "-" + user.id.replace(/-/g, "").slice(0, 6), display_name: preferred, bio: "", website_url: null, show_credit: true };
-    const create = await fetch(base + "/rest/v1/developer_profiles", {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json", Prefer: "return=representation" },
-      body: JSON.stringify(profile)
-    });
-    const createdText = await create.text();
-    if (!create.ok) return json({ error: "Your developer profile could not be initialized (HTTP " + create.status + "). " + createdText.slice(0, 180) }, 502);
-    const created = createdText ? JSON.parse(createdText) : [];
-    return json({ profile: created[0] || profile, created: true });
+    // Use the signed-in user's JWT and RLS policy. A service-role secret is
+    // deliberately not required for ordinary profile reads.
+    const base = (env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "");
+    const key = env.SUPABASE_PUBLISHABLE_KEY || PUBLISHABLE_KEY;
+    const headers = {
+      apikey: key,
+      Authorization: "Bearer " + token,
+      Accept: "application/json"
+    };
+    const select = "id,slug,display_name,bio,website_url,show_credit,avatar_url";
+    const url = base + "/rest/v1/developer_profiles?select=" + select +
+      "&id=eq." + encodeURIComponent(user.id) + "&limit=1";
+    const response = await fetch(url, { headers, cache: "no-store" });
+    const responseText = await response.text();
+    let rows;
+    try { rows = responseText ? JSON.parse(responseText) : []; }
+    catch { return json({ error: "Profile storage returned an unreadable response." }, 502); }
+
+    if (!response.ok) {
+      return json({
+        error: response.status === 404
+          ? "Developer profile table is unavailable. Apply the developer-profiles.sql migration in Supabase."
+          : "Profile request failed (HTTP " + response.status + "). " + String(rows?.message || rows?.hint || "").slice(0, 160)
+      }, 502);
+    }
+    if (!Array.isArray(rows) || !rows[0]) {
+      return json({ error: "No profile is linked to this account yet. Check that the developer profile migration and signup trigger are active." }, 404);
+    }
+    return json({ profile: rows[0] });
   } catch (error) {
     return json({ error: error?.message || "Developer profile could not be loaded." }, 500);
   }
