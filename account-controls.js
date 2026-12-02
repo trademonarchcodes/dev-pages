@@ -13,8 +13,7 @@
     websites: "My websites",
     domains: "Domain Centre",
     profile: "Developer profile",
-    billing: "Billing & payments",
-    partner: "Partner programme"
+    billing: "Billing & payments"
   };
 
   function setPage(page, updateUrl) {
