@@ -19,7 +19,7 @@ No software can completely prevent an independent developer from taking a conver
 Current controls:
 1. Administrators can assign DEVPAGES-sourced business leads directly to a Developer Partner. The record stores its owner and server-created timestamp; the assigned developer receives an in-app notification.
 2. Developer Partners can also register leads they source themselves. Administrators manage the lead pipeline and status; status changes notify the Developer Partner who owns the lead.
-3. Administrators can assign client website projects to a Developer Partner. Assignment is recorded in `project_members`, restricted to a user with the Developer Partner role, and generates an in-app notification.
+3. Administrators can share client website projects with a Developer Partner using view-only membership. Assignment is recorded in `project_members`, restricted to a user with the Developer Partner role, and generates an in-app notification. Project editing/deployment access remains owner-only until a later authorization enhancement.
 4. Client payments are recorded against a client-specific agreement. The platform calculates the fixed or percentage remittance due from the recorded amount, and administrators are notified of new records.
 5. Remittances require administrator confirmation before the financial ledger is posted. Administrators are notified when a remittance is submitted; the Developer Partner is notified when it is confirmed or rejected.
 6. DEVPAGES-sourced client domain purchases should be placed and tracked through the DEVPAGES domain workflow. Hostinger registration and renewals remain manual as previously approved.
