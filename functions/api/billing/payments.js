@@ -91,15 +91,18 @@ export async function onRequestGet({ request, env }) {
     // Demo rows never contribute to real paid totals or transaction counts.
     const successful = payments.filter(payment => !payment.simulated && payment.status === "success");
     const realPending = payments.filter(payment => !payment.simulated && payment.status === "pending");
+    const failedOrOther = payments.filter(payment => !payment.simulated && !["success", "pending"].includes(String(payment.status || "").toLowerCase()));
     const totalPaidKobo = successful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
     return json({
       payments,
       demo_mode: demoMode,
       summary: {
+        total_records: payments.length,
+        real_transaction_count: successful.length + realPending.length + failedOrOther.length,
         total_paid_kobo: totalPaidKobo,
         successful_count: successful.length,
         pending_count: realPending.length,
-        transaction_count: successful.length + realPending.length,
+        failed_count: failedOrOther.length,
         demo_count: demoPayments.length
       }
     });
