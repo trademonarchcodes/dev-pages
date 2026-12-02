@@ -30,33 +30,24 @@ export async function onRequestGet({ request, env }) {
       return result("attention", "TOKEN_UNAVAILABLE", "DEVPAGES could not load its secure Cloudflare credential.", { account_label: account.label });
     }
 
+    // Validate only the permission DEVPAGES actually needs: reading Pages
+    // projects in the managed account. Extra token/account verification calls
+    // can reject a valid Pages-only token and falsely mark hosting disconnected.
     const headers = { Authorization: "Bearer " + tokens.access_token, Accept: "application/json" };
-    const verificationResponse = await fetch("https://api.cloudflare.com/client/v4/user/tokens/verify", { headers });
-    const verification = await verificationResponse.json().catch(() => ({}));
-
-    if (verificationResponse.status === 401 || verificationResponse.status === 403 || verification.result?.status !== "active") {
-      return result("attention", "TOKEN_INVALID", "The platform Cloudflare credential is expired, revoked or inactive. DEVPAGES hosting support must reconnect it.", { account_label: account.label });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    let pagesResponse, pagesData;
+    try {
+      pagesResponse = await fetch(
+        "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id) + "/pages/projects?per_page=1",
+        { headers, signal: controller.signal, cache: "no-store" }
+      );
+      pagesData = await pagesResponse.json().catch(() => ({}));
+    } finally {
+      clearTimeout(timer);
     }
-    if (!verificationResponse.ok || !verification.success) {
-      return result("attention", "TOKEN_CHECK_FAILED", "Cloudflare could not verify the platform hosting credential.", { account_label: account.label });
-    }
-
-    const accountResponse = await fetch("https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id), { headers });
-    const accountData = await accountResponse.json().catch(() => ({}));
-    if (accountResponse.status === 401 || accountResponse.status === 403) {
-      return result("attention", "ACCOUNT_PERMISSION_MISSING", "The platform credential cannot access the configured Cloudflare account.", { account_label: account.label });
-    }
-    if (!accountResponse.ok || !accountData.success || accountData.result?.id !== account.account_id) {
-      return result("attention", "ACCOUNT_CHECK_FAILED", "Cloudflare did not confirm the configured hosting account.", { account_label: account.label });
-    }
-
-    const pagesResponse = await fetch(
-      "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id) + "/pages/projects?per_page=1",
-      { headers }
-    );
-    const pagesData = await pagesResponse.json().catch(() => ({}));
     if (pagesResponse.status === 401 || pagesResponse.status === 403) {
-      return result("attention", "PAGES_PERMISSION_MISSING", "The Cloudflare credential is valid, but it does not have the Pages permissions DEVPAGES needs.", { account_label: account.label });
+      return result("attention", "PAGES_PERMISSION_MISSING", "The Cloudflare credential cannot read Pages projects in the managed account. Check its Cloudflare Pages permissions.", { account_label: account.label });
     }
     if (!pagesResponse.ok || !pagesData.success || !Array.isArray(pagesData.result)) {
       return result("attention", "PAGES_API_UNAVAILABLE", "Cloudflare did not return a valid Pages response for the managed account.", { account_label: account.label });
@@ -64,7 +55,8 @@ export async function onRequestGet({ request, env }) {
 
     return result("connected", "READY", "DEVPAGES can reach the Cloudflare account and its Pages projects.", {
       account_label: account.label,
-      pages_access: true
+      pages_access: true,
+      project_count: pagesData.result_info?.total_count ?? pagesData.result.length
     });
   } catch (error) {
     return result("attention", "CONNECTION_CHECK_FAILED", "The hosting connection check failed. " + (error?.message?.includes("encryption") ? "The stored hosting credential could not be decrypted." : "Please contact DEVPAGES hosting support."));
