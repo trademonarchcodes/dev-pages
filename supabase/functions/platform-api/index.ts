@@ -740,6 +740,98 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }
   }
 
+  if (action === "check-pages-address") {
+    const slug = String(input.slug || "").trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
+      return json({ available: false, reason: "Use a valid, non-reserved address with 2–56 lowercase letters, numbers or hyphens." }, 400);
+    }
+    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!accountId || !apiToken) return json({ error: "Address availability check requires Cloudflare configuration." }, 503);
+    const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + slug, {
+      headers: { Authorization: "Bearer " + apiToken }
+    });
+    if (response.status === 404) return json({ available: true, address: slug + ".pages.dev", note: "Not present in the connected Cloudflare account. Final reservation is confirmed during project creation." });
+    if (!response.ok) return json({ error: "Cloudflare could not verify this address right now." }, 502);
+    return json({ available: false, reason: "This address is already provisioned in the connected Cloudflare account." });
+  }
+
+  if (action === "list-customer-domains") {
+    const { data, error } = await privateDb.from("external_domains")
+      .select("id,project_id,domain_name,registrar,status,registered_at,expires_at,renewal_mode,dns_records,last_verified_at,created_at")
+      .eq("owner_id", userId).order("created_at", { ascending: false });
+    if (error) return json({ error: "Could not load your domains: " + error.message }, 500);
+    return json({ domains: data || [] });
+  }
+
+  if (action === "request-customer-domain") {
+    const domain = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
+    const projectId = String(input.project_id || "") || null;
+    if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
+      return json({ error: "Enter a valid custom domain, such as example.com." }, 400);
+    }
+    if (projectId) {
+      const { data: project } = await db.from("website_projects").select("id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+      if (!project) return json({ error: "Selected website project was not found." }, 404);
+    }
+    const { data, error } = await privateDb.from("external_domains").insert({
+      owner_id: userId, project_id: projectId, domain_name: domain, registrar: "hostinger",
+      status: "pending", renewal_mode: "manual", dns_records: []
+    }).select("id,domain_name,status,registrar,renewal_mode").single();
+    if (error) return json({ error: error.code === "23505" ? "This domain is already registered in DEVPAGES." : error.message }, 400);
+    await audit("domain.requested", "external_domain", data.id, { domain_name: domain, project_id: projectId });
+    return json({ ok: true, domain: data, note: "Domain request recorded. Registration and renewals are handled manually through Hostinger." });
+  }
+
+  if (action === "admin-list-domains") {
+    if (!isAdmin) return json({ error: "Administrator access required" }, 403);
+    const { data, error } = await privateDb.from("external_domains")
+      .select("id,owner_id,project_id,domain_name,registrar,registrar_reference,status,registered_at,expires_at,renewal_mode,dns_records,admin_notes,created_at")
+      .order("created_at", { ascending: false }).limit(250);
+    if (error) return json({ error: error.message }, 500);
+    return json({ domains: data || [] });
+  }
+
+  if (action === "admin-update-domain") {
+    if (!isAdmin) return json({ error: "Administrator access required" }, 403);
+    const domainId = String(input.domain_id || "");
+    const status = String(input.status || "");
+    const allowed = ["pending","registered","dns_pending","active","expired","cancelled"];
+    if (!domainId || !allowed.includes(status)) return json({ error: "Choose a valid domain and status." }, 400);
+    const patch: Record<string, unknown> = { status };
+    if (input.registered_at !== undefined) patch.registered_at = input.registered_at || null;
+    if (input.expires_at !== undefined) patch.expires_at = input.expires_at || null;
+    if (input.registrar_reference !== undefined) patch.registrar_reference = String(input.registrar_reference || "").slice(0, 200);
+    if (input.admin_notes !== undefined) patch.admin_notes = String(input.admin_notes || "").slice(0, 2000);
+    if (input.dns_records !== undefined) {
+      if (!Array.isArray(input.dns_records) || input.dns_records.length > 30) return json({ error: "DNS records must be an array of up to 30 entries." }, 400);
+      patch.dns_records = input.dns_records;
+      patch.last_verified_at = new Date().toISOString();
+    }
+    const { data, error } = await privateDb.from("external_domains").update(patch).eq("id", domainId)
+      .select("id,domain_name,status,expires_at,registered_at,dns_records,admin_notes").maybeSingle();
+    if (error || !data) return json({ error: error?.message || "Domain not found." }, 400);
+    await audit("domain.admin_updated", "external_domain", domainId, { status });
+    return json({ ok: true, domain: data });
+  }
+
+  if (action === "prepare-redeployment") {
+    const projectId = String(input.project_id || "");
+    if (!projectId) return json({ error: "Project ID is required." }, 400);
+    const { data: project } = await db.from("website_projects").select("id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (!project) return json({ error: "Project not found or access denied." }, 404);
+    const { data: active } = await privateDb.from("deployments").select("id").eq("project_id", projectId).in("status", ["queued","building"]).limit(1).maybeSingle();
+    if (active) return json({ error: "A deployment is already running." }, 409);
+    const { data: latest, error } = await privateDb.from("website_uploads").select("id,status")
+      .eq("project_id", projectId).in("status", ["deployed","uploaded"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (error || !latest) return json({ error: "No saved website source is available to redeploy." }, 404);
+    if (latest.status === "deployed") {
+      const { error: updateError } = await privateDb.from("website_uploads").update({ status: "uploaded" }).eq("id", latest.id);
+      if (updateError) return json({ error: "Could not prepare saved website source: " + updateError.message }, 500);
+    }
+    return json({ ok: true, upload_id: latest.id });
+  }
+
   if (action === "list-project-deployments") {
     const projectId = String(input.project_id || "");
     if (!projectId) return json({ error: "Project ID is required" }, 400);
@@ -747,10 +839,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       .select("id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
     if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
     const { data, error } = await privateDb.from("deployments")
-      .select("id,status,provider_deployment_id,deployment_url,error_summary,started_at,completed_at,created_at")
+      .select("id,status,provider_deployment_id,deployment_url,preview_url,error_summary,started_at,completed_at,created_at,website_upload_id")
       .eq("project_id", projectId).order("created_at", { ascending: false }).limit(20);
     if (error) return json({ error: "Could not load deployment history: " + error.message }, 500);
-    return json({ deployments: data || [] });
+    const ids = (data || []).map((item: any) => item.id);
+    const { data: logs, error: logsError } = ids.length
+      ? await privateDb.from("deployment_logs").select("id,deployment_id,severity,message,created_at").in("deployment_id", ids).order("created_at", { ascending: true })
+      : { data: [], error: null };
+    if (logsError) return json({ error: "Could not load deployment logs: " + logsError.message }, 500);
+    return json({ deployments: (data || []).map((item: any) => ({ ...item, logs: (logs || []).filter((log: any) => log.deployment_id === item.id) })) });
   }
 
   if (action === "refresh-deployment") {
