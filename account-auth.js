@@ -742,21 +742,31 @@ async function loadBillingStatus(user) {
       headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
     }, 15000);
     if (!response.ok) throw new Error(payload.error || "Billing details unavailable.");
-    let hostingHealth = { connected: false, message: "Hosting status could not be verified. Your DEVPAGES account remains available." };
-    try {
-      const { response: healthResponse, payload: healthPayload } = await fetchAccountJson("/api/hosting/status", {
-        headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
-      }, 12000);
-      if (healthResponse.ok && healthPayload.hosting) hostingHealth = healthPayload.hosting;
-      else if (healthResponse.status === 401) throw new Error("Your session has expired. Please sign in again.");
-    } catch (healthError) {
-      hostingHealth = { connected: false, message: healthError.message || "Hosting status could not be verified. Your DEVPAGES account remains available." };
-    }
+    // Render member-owned records immediately. The Cloudflare health probe is
+    // supplemental and must never hold the overview, website list or billing
+    // cards behind a slow hosting API request.
+    let hostingHealth = {
+      connected: Boolean(payload.account?.hosting_connected),
+      message: payload.account?.hosting_connected
+        ? "Managed hosting account is available; checking live connection…"
+        : "Managed hosting is not currently available. Your saved account records remain accessible."
+    };
+    const hostingHealthPromise = fetchAccountJson("/api/hosting/status", {
+      headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
+    }, 7000).then(({ response, payload: healthPayload }) => {
+      if (response.status === 401) throw new Error("Your session has expired. Please sign in again.");
+      return response.ok && healthPayload.hosting ? healthPayload.hosting : {
+        connected: false, message: healthPayload.error || "Live hosting connection could not be verified."
+      };
+    }).catch(error => ({
+      connected: false,
+      message: error?.message || "Live hosting connection could not be verified."
+    }));
     const money = (value) => "₦" + Number(value).toLocaleString("en-NG");
     const domainForm = $("domain-create-form");
     const connectButton = $("cloudflare-connect-button");
     const hostingReady = Boolean(hostingHealth.connected);
-    const hostingDiagnostic = hostingHealth.code ? `${hostingHealth.message} (Code: ${hostingHealth.code})` : hostingHealth.message;
+    const hostingDiagnostic = hostingHealth.message;
     const setupScreen = $("hosting-setup-screen");
     const retryHosting = $("retry-hosting-check");
     const connectionStatus = $("hosting-connection-status");
@@ -1130,6 +1140,29 @@ async function loadBillingStatus(user) {
       const selectedLabel = selectedCloud === "all" ? "All DevClouds" : (payload.hosting_accounts || []).find(a => a.account_id === selectedCloud)?.label || "selected DevCloud";
       applyCloudFilter(selectedCloud, selectedLabel);
     }
+
+    // Update only hosting-dependent controls when the optional probe finishes.
+    // Website history and payment information have already rendered by then.
+    void hostingHealthPromise.then(health => {
+      const connected = Boolean(health?.connected);
+      const diagnostic = health?.code ? health.message + " (Code: " + health.code + ")" : (health?.message || "Hosting status unavailable.");
+      if ($("hosting-connection-status")) $("hosting-connection-status").textContent = diagnostic;
+      if ($("cloudflare-status")) $("cloudflare-status").textContent = diagnostic;
+      if ($("project-status")) $("project-status").textContent = connected ? "Hosting access enabled" : "Hosting connection needs attention";
+      if ($("hosting-setup-screen")) $("hosting-setup-screen").hidden = connected;
+      if ($("domains-section")) $("domains-section").hidden = !(connected || hasWebsiteHistory);
+      if (domainForm) {
+        for (const control of domainForm.elements) control.disabled = !connected;
+        domainForm.style.opacity = connected ? "1" : ".45";
+      }
+      const empty = $("websites-empty-state");
+      if (empty && !hasWebsiteHistory) {
+        const copy = empty.querySelector("p");
+        if (copy) copy.textContent = connected
+          ? "No websites yet. Create your first DEVPAGES hosting address using the form above."
+          : "No website records yet. Your account is ready; hosting connection needs attention before you can create a website.";
+      }
+    });
   } catch (error) {
     const detail = error.message || "Could not load billing details.";
     if (summary) summary.textContent = "Website information could not load: " + detail;
