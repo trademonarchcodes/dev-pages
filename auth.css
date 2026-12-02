@@ -172,3 +172,7 @@
 
 /* Dashboard failsafe: keep the overview visible if the authentication module cannot initialise. */
 .dev-workspace:not(.dashboard-ready) .workspace-content > .dashboard-view:first-child{display:block}
+
+/* Compact member overview metrics; collapse to a single column on phones. */
+.member-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin:18px 0 20px}
+@media(max-width:760px){.member-overview-grid{grid-template-columns:1fr}}
