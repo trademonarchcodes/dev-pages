@@ -1,3 +1,4 @@
+import { readSavedAccountSession, getStoredAccountSession } from "./account-session.js";
 let createClient;
 let activeSupabaseClient = null;
 // Reveal the dashboard shell immediately. Account data is still loaded only
@@ -8,94 +9,26 @@ if (dashboardShell) dashboardShell.hidden = false;
 const $ = (id) => document.getElementById(id);
 
 const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
-function readSavedAccountSession() {
-  // Resolve each storage object inside its own try block. Accessing the
-  // localStorage/sessionStorage property itself can throw on mobile browsers.
-  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
-    try {
-      const storage = getStorage();
-      const raw = storage.getItem(AUTH_STORAGE_KEY);
-      if (!raw) continue;
-      const saved = JSON.parse(raw);
-      const session = saved && (saved.currentSession || saved.session || saved);
-      if (session?.access_token) return session;
-    } catch (error) {
-      console.warn("DEVPAGES session storage area is unavailable.", error);
-    }
-  }
-  return null;
-}
 async function getAccountSession() {
-  const withTimeout = (promise, message) => {
-    let timer;
-    return Promise.race([
-      promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), 8000); })
-    ]).finally(() => clearTimeout(timer));
-  };
-  const saved = readSavedAccountSession();
-  const isUsable = session => Boolean(session?.access_token &&
-    (!session.expires_at || Number(session.expires_at) * 1000 > Date.now() + 30000));
-  if (isUsable(saved) && (!saved.expires_at || Number(saved.expires_at) * 1000 > Date.now() + 60000)) {
-    return { data: { session: saved }, error: null };
-  }
-
-  // Refresh through Supabase Auth REST first, then let the SDK retry if needed.
-  let directRefreshError = null;
-  if (saved?.refresh_token) {
-    try {
-      const response = await withTimeout(fetch(
-        "https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/token?grant_type=refresh_token",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "apikey": "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN"
-          },
-          body: JSON.stringify({ refresh_token: saved.refresh_token }),
-          cache: "no-store"
-        }
-      ), "Your secure session refresh timed out. Please check your connection.");
-      const refreshed = await response.json().catch(() => ({}));
-      if (response.ok && refreshed.access_token && refreshed.refresh_token && refreshed.user) {
-        const nextSession = {
-          access_token: refreshed.access_token,
-          token_type: refreshed.token_type || "bearer",
-          expires_in: refreshed.expires_in,
-          expires_at: refreshed.expires_at || Math.floor(Date.now() / 1000) + Number(refreshed.expires_in || 3600),
-          refresh_token: refreshed.refresh_token,
-          user: refreshed.user
-        };
-        try { window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
-        try { window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
-        return { data: { session: nextSession }, error: null };
-      }
-      if (!response.ok) throw new Error(refreshed.msg || refreshed.message || refreshed.error_description || "Your saved session could not be refreshed.");
-    } catch (refreshError) {
-      // Do not stop recovery here. Give Supabase JS a second chance to restore
-      // a session that may still be available through its own storage adapter.
-      directRefreshError = refreshError;
-    }
-  }
-
-  if (isUsable(saved)) return { data: { session: saved }, error: null };
   try {
-    const result = await withTimeout(
-      (await ensureSupabaseClient()).auth.getSession(),
-      "Session check timed out. Please sign in again."
-    );
-    if (result.error) throw result.error;
-    const session = result.data?.session;
-    if (!session?.access_token || !session?.user) {
-      throw new Error("No active sign-in session was found. Please sign in again; your account and records are unchanged.");
+    const session = await getStoredAccountSession();
+    return { data: { session }, error: null };
+  } catch (storageError) {
+    // Preserve the SDK fallback for sessions held by Supabase's own adapter.
+    let timer;
+    try {
+      const result = await Promise.race([
+        (async () => (await ensureSupabaseClient()).auth.getSession())(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Session check timed out. Please sign in again.")), 8000); })
+      ]);
+      if (result.error) throw result.error;
+      if (result.data?.session?.access_token) return result;
+    } catch (sdkError) {
+      throw new Error(storageError?.message || sdkError?.message || "Your sign-in session could not be restored. Please sign in again.");
+    } finally {
+      clearTimeout(timer);
     }
-    return result;
-  } catch (sdkError) {
-    if (directRefreshError) {
-      const detail = String(directRefreshError?.message || "").slice(0, 180);
-      throw new Error("Your saved session could not be refreshed (" + detail + "). Please sign in again; your account and records are unchanged.");
-    }
-    throw sdkError;
+    throw storageError;
   }
 }
 
@@ -744,6 +677,15 @@ function loadBillingStatus(user) {
   billingStatusInFlight = loadBillingStatusInternal(user).finally(() => { billingStatusInFlight = null; });
   return billingStatusInFlight;
 }
+
+window.addEventListener("devpages:website-published", async () => {
+  try {
+    const { data } = await getAccountSession();
+    if (data.session?.user) await loadBillingStatus(data.session.user);
+  } catch (error) {
+    showMessage(error.message || "Website published, but dashboard statistics could not refresh. Tap Retry loading websites.", "error");
+  }
+});
 async function loadBillingStatusInternal(user) {
   const summary = $("billing-summary");
   const list = $("domain-list");
@@ -958,13 +900,23 @@ async function loadBillingStatusInternal(user) {
           }
         }
       });
-      const visitSite = document.createElement("a");
-      visitSite.href = "https://" + domain.hostname;
-      visitSite.target = "_blank";
-      visitSite.rel = "noopener noreferrer";
-      visitSite.textContent = "↗  Visit site";
-      visitSite.style.cssText = "flex:1;min-width:125px;display:flex;align-items:center;justify-content:center;padding:10px 13px;border:1px solid #2878ff;border-radius:10px;background:linear-gradient(110deg,#1765df,#168fc4);color:#fff;text-decoration:none;font:600 13px 'Space Grotesk',sans-serif";
-      siteActions.append(copyDomain,visitSite);
+      siteActions.append(copyDomain);
+      if (["active", "suspended"].includes(domain.status)) {
+        const visitSite = document.createElement("a");
+        visitSite.href = "https://" + domain.hostname;
+        visitSite.target = "_blank";
+        visitSite.rel = "noopener noreferrer";
+        visitSite.textContent = domain.status === "suspended" ? "↗  View paused website" : "↗  Visit live website";
+        visitSite.style.cssText = "flex:1;min-width:125px;display:flex;align-items:center;justify-content:center;padding:10px 13px;border:1px solid #2878ff;border-radius:10px;background:linear-gradient(110deg,#1765df,#168fc4);color:#fff;text-decoration:none;font:600 13px 'Space Grotesk',sans-serif";
+        siteActions.append(visitSite);
+      } else {
+        const notLive = document.createElement("small");
+        notLive.textContent = domain.status === "provisioning"
+          ? "Not published yet · Upload your website ZIP below to make it live."
+          : "This address is not live yet. Complete setup before publishing.";
+        notLive.style.cssText = "flex:1;min-width:100%;color:#f0c978;font-size:12px;line-height:1.5";
+        siteActions.append(notLive);
+      }
       card.append(siteActions);
 
       if (domain.expires_at && domain.status === "active") {
@@ -1030,8 +982,8 @@ async function loadBillingStatusInternal(user) {
         reconnect.disabled = true;
         reconnect.textContent = "Reconnecting…";
         try {
-          const session = await supabase.auth.getSession();
-          const accessToken = session.data.session?.access_token;
+          const { data: sessionData } = await getAccountSession();
+          const accessToken = sessionData.session?.access_token;
           const response = await fetch("/api/hosting/reconnect", {
             method: "POST",
             headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
@@ -1064,8 +1016,8 @@ async function loadBillingStatusInternal(user) {
         deleteDomain.disabled = true;
         deleteDomain.textContent = "Deleting…";
         try {
-          const session = await supabase.auth.getSession();
-          const accessToken = session.data.session?.access_token;
+          const { data: sessionData } = await getAccountSession();
+          const accessToken = sessionData.session?.access_token;
           const response = await fetch("/api/domains/delete", {
             method: "POST",
             headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
@@ -1254,10 +1206,11 @@ async function loadPaymentHistoryInternal(user) {
     if (failedCount) failedCount.textContent = String(summary.failed_count ?? 0);
     if ($("member-total-paid")) $("member-total-paid").textContent = money(summary.total_paid_kobo);
     if ($("member-payment-caption")) $("member-payment-caption").textContent =
-      String(summary.total_records ?? payments.length) + " total records · " +
-      String(summary.successful_count ?? 0) + " successful · " +
+      String(summary.customer_transaction_count ?? payments.length) + " customer transactions · " +
+      String(summary.successful_count ?? 0) + " paid · " +
       String(summary.pending_count ?? 0) + " pending · " +
       String(summary.failed_count ?? 0) + " failed/other" +
+      (summary.internal_count ? " · " + summary.internal_count + " internal credit(s)" : "") +
       (summary.demo_count ? " · " + summary.demo_count + " simulated test records" : "");
     history.replaceChildren();
     if (!payments.length) {
@@ -1286,13 +1239,15 @@ async function loadPaymentHistoryInternal(user) {
       const main = document.createElement("div");
       main.className = "payment-history-main";
       const title = document.createElement("strong");
-      title.textContent = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" :
+      const paymentTitle = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" :
         payment.purpose === "domain_registration" ? "Domain registration · " + (payment.domain_name || "Custom domain") :
         (payment.purpose || "Hosting payment").replace(/[_-]+/g, " ");
+      title.textContent = payment.internal_credit ? paymentTitle + " · Internal credit" : paymentTitle;
       const meta = document.createElement("small");
       const date = new Date(payment.paid_at || payment.created_at);
       meta.textContent = (Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString("en-NG", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})) +
-        (payment.simulated ? " · TEST RECORD — no payment collected" : "");
+        (payment.internal_credit ? " · DEVPAGES internal credit — no external payment collected" :
+          payment.simulated ? " · TEST RECORD — no payment collected" : "");
       main.append(title, meta);
       if (payment.reference) {
         const reference = document.createElement("button");
@@ -1317,11 +1272,12 @@ async function loadPaymentHistoryInternal(user) {
       amount.textContent = money(payment.amount_kobo);
       const status = document.createElement("span");
       status.className = "payment-status-badge " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      status.textContent = payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
+      status.textContent = payment.internal_credit ? "Internal credit" :
+        payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
       side.append(amount, status);
       row.append(icon, main, side);
 
-      if (payment.status === "pending" && payment.reference && !payment.simulated) {
+      if (payment.status === "pending" && payment.reference && !payment.simulated && !payment.internal_credit) {
         const verify = document.createElement("button");
         verify.type = "button";
         verify.className = "payment-verify-button";
@@ -1444,7 +1400,7 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
   const name = enteredName.endsWith(".pages.dev") ? enteredName.slice(0, -".pages.dev".length) : enteredName;
   setBusy(button,true,"Creating domain…");
   try {
-    const {data:sessionData}=await supabase.auth.getSession();
+    const {data:sessionData}=await getAccountSession();
     const response=await fetch("/api/domains/create",{method:"POST",headers:{Authorization:"Bearer "+sessionData.session.access_token,"Content-Type":"application/json"},body:JSON.stringify({name})});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||"Could not create domain.");
@@ -1460,8 +1416,7 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
         const removed=await removal.json();
         if(!removal.ok) throw new Error("No payment was taken, but DEVPAGES could not cancel the alternate address. You can remove it from your dashboard. " + (removed.error||""));
         showMessage("No payment was taken. The alternate address was cancelled. You can choose another name.");
-        const {data:currentUser}=await supabase.auth.getUser();
-        await loadBillingStatus(currentUser.user);
+        await loadBillingStatus(sessionData.session.user);
         return;
       }
       showMessage("Address confirmed: " + result.domain.hostname + ". Continue with setup.");
@@ -1574,7 +1529,10 @@ $("refresh-member-orders")?.addEventListener("click", async event => {
   button.textContent = "↻ Refreshing…";
   try {
     const { data } = await getAccountSession();
-    await loadMemberDomainOrders(data?.session?.user);
+    if (!data.session?.user) throw new Error("Your session has expired. Please sign in again.");
+    await loadMemberDomainOrders(data.session.user);
+  } catch (error) {
+    showMessage(error.message || "Could not refresh your domain orders.", "error");
   } finally {
     button.disabled = false;
     button.textContent = "↻ Refresh";

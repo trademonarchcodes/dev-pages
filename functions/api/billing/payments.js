@@ -37,7 +37,7 @@ export async function onRequestGet({ request, env }) {
     // queries to the authenticated Supabase user ID.
     const [hostingResult, domainOrderResult] = await Promise.all([
       env.DB.prepare(
-        "SELECT reference, domain_id, purpose, amount_kobo, currency, status, paid_at, created_at FROM domain_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+        "SELECT reference, domain_id, purpose, amount_kobo, currency, status, paid_at, created_at, payment_origin FROM domain_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
       ).bind(user.id).all(),
       env.DB.prepare(
         "SELECT id, domain_name, paystack_reference, customer_amount_kobo, status, paid_at, created_at FROM domain_orders WHERE user_id = ? AND paystack_reference IS NOT NULL ORDER BY created_at DESC LIMIT 100"
@@ -46,7 +46,9 @@ export async function onRequestGet({ request, env }) {
 
     const hostingPayments = (hostingResult.results || []).map(payment => ({
       ...payment,
-      amount_kobo: Number(payment.amount_kobo || 0)
+      amount_kobo: Number(payment.amount_kobo || 0),
+      payment_origin: payment.payment_origin || "paystack",
+      internal_credit: payment.payment_origin === "internal"
     }));
     const registrarPayments = (domainOrderResult.results || []).map(order => ({
       reference: order.paystack_reference,
@@ -56,6 +58,8 @@ export async function onRequestGet({ request, env }) {
       amount_kobo: Number(order.customer_amount_kobo || 0),
       // customer_amount_kobo is the amount charged to the member in NGN.
       currency: "NGN",
+      payment_origin: "paystack",
+      internal_credit: false,
       status: ["paid", "registered"].includes(order.status)
         ? "success"
         : order.status === "pending"
@@ -88,25 +92,28 @@ export async function onRequestGet({ request, env }) {
       .sort((a, b) => Date.parse(String(b.created_at || "").replace(" ", "T") + (String(b.created_at || "").includes("Z") ? "" : "Z")) -
         Date.parse(String(a.created_at || "").replace(" ", "T") + (String(a.created_at || "").includes("Z") ? "" : "Z")))
       .slice(0, 100);
-    // Test and real rows share the same visible status/count treatment.
-    // Only confirmed REAL payments contribute to money actually received.
-    const successful = payments.filter(payment => payment.status === "success");
-    const realSuccessful = payments.filter(payment => !payment.simulated && payment.status === "success");
-    const realPending = payments.filter(payment => !payment.simulated && payment.status === "pending");
-    const pending = payments.filter(payment => payment.status === "pending");
-    const failedOrOther = payments.filter(payment => !["success", "pending"].includes(String(payment.status || "").toLowerCase()));
+    // Internal account credits complete a DEVPAGES setup workflow but are
+    // not customer payments. Simulated test rows are also excluded from money
+    // received. Only externally confirmed Paystack transactions count as paid.
+    const customerPayments = payments.filter(payment => !payment.simulated && !payment.internal_credit);
+    const realSuccessful = customerPayments.filter(payment => payment.status === "success");
+    const realPending = customerPayments.filter(payment => payment.status === "pending");
+    const failedOrOther = customerPayments.filter(payment => !["success", "pending"].includes(String(payment.status || "").toLowerCase()));
+    const internalCredits = payments.filter(payment => payment.internal_credit);
     const totalPaidKobo = realSuccessful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
     return json({
       payments,
       demo_mode: demoMode,
       summary: {
         total_records: payments.length,
-        real_transaction_count: realSuccessful.length + realPending.length + payments.filter(payment => !payment.simulated && !["success", "pending"].includes(String(payment.status || "").toLowerCase())).length,
+        customer_transaction_count: customerPayments.length,
         total_paid_kobo: totalPaidKobo,
-        successful_count: successful.length,
-        pending_count: pending.length,
+        successful_count: realSuccessful.length,
+        pending_count: realPending.length,
         failed_count: failedOrOther.length,
-        demo_count: demoPayments.length
+        internal_count: internalCredits.length,
+        demo_count: demoPayments.length,
+        completed_count: realSuccessful.length + internalCredits.filter(payment => payment.status === "success").length
       }
     });
   } catch (error) {
