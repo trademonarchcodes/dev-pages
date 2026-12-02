@@ -1,20 +1,6 @@
-const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
+import { getStoredAccountSession } from "./account-session.js";
 const MAX_FILES = 1000;
 const MAX_UNCOMPRESSED = 13 * 1024 * 1024;
-
-function savedToken() {
-  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
-    try {
-      const saved = JSON.parse(getStorage().getItem(AUTH_STORAGE_KEY) || "null");
-      const session = saved?.currentSession || saved?.session || saved;
-      if (session?.access_token &&
-          (!session.expires_at || session.expires_at * 1000 > Date.now() + 15000)) {
-        return session.access_token;
-      }
-    } catch {}
-  }
-  return null;
-}
 
 function findEndOfCentralDirectory(bytes) {
   const view = new DataView(bytes);
@@ -147,7 +133,8 @@ async function publishZip(domain, button, input) {
     button.textContent = "Extracting ZIP…";
     const files = await extractZip(file);
     button.textContent = "Publishing " + files.length + " files…";
-    const token = savedToken();
+    const session = await getStoredAccountSession();
+    const token = session?.access_token;
     if (!token) throw new Error("Your sign-in session has expired. Please sign in again.");
     const response = await fetch("/api/domains/deploy", {
       method: "POST",
@@ -165,8 +152,21 @@ async function publishZip(domain, button, input) {
     button.closest(".member-publish-wrap")?.append(status);
     showMessage("Your website is live: " + result.hostname);
     button.textContent = "✓ Published";
-    const countdown = button.closest("article")?.querySelector("button[aria-live='polite']");
+    const card = button.closest("article");
+    if (card) card.dataset.domainStatus = "active";
+    const countdown = card?.querySelector("button[aria-live='polite']");
     if (countdown) countdown.textContent = "Website published · hosting is active";
+    if (card && !card.querySelector("[data-visit-published-site]")) {
+      const link = document.createElement("a");
+      link.href = result.deployment_url || "https://" + result.hostname;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.dataset.visitPublishedSite = "1";
+      link.textContent = "↗  Visit live website";
+      link.style.cssText = "display:flex;align-items:center;justify-content:center;margin-top:9px;padding:10px 13px;border:1px solid #2878ff;border-radius:10px;background:linear-gradient(110deg,#1765df,#168fc4);color:#fff;text-decoration:none;font:600 13px 'Space Grotesk',sans-serif";
+      card.append(link);
+    }
+    window.dispatchEvent(new CustomEvent("devpages:website-published", { detail: { hostname: result.hostname } }));
   } catch (error) {
     showMessage(error.message || "Website publishing failed.", true);
     button.textContent = original;
