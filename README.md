@@ -13,7 +13,14 @@ Configure only the browser-safe Supabase values in `.env`:
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
 
-Set `BOOTSTRAP_ADMIN_EMAIL` in Supabase Edge Function secrets to the email address that will own the first administrator account. Confirm that email before using **Initialize first administrator** in account settings. The bootstrap can succeed only once. Other server secrets belong in Supabase Edge Function secrets and must never be committed or exposed in `VITE_*` variables.
+Set these server-side secrets in Supabase Edge Function secrets for `platform-api` (never commit them or expose them in `VITE_*` variables):
+- `BOOTSTRAP_ADMIN_EMAIL` — verified email allowed to claim the first administrator account; bootstrap succeeds once.
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` — Pages project creation, asset upload and deployment. The token needs Cloudflare Pages edit permissions.
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` — GitHub OAuth app credentials. Set its callback URL to `<DEVPAGES_APP_URL>/auth/github/callback`.
+- `GITHUB_OAUTH_STATE_SECRET` and `GITHUB_TOKEN_ENCRYPTION_KEY` — independent random secrets of at least 32 characters.
+- `DEVPAGES_APP_URL` — canonical app origin used for the GitHub OAuth callback (for example, `https://devpages.pages.dev`).
+
+Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` belong in the browser `.env`.
 
 ## Approved operating rules
 - Public customer registration; developers invited by admins only. One account can hold multiple roles.
@@ -28,4 +35,4 @@ Set `BOOTSTRAP_ADMIN_EMAIL` in Supabase Edge Function secrets to the email addre
 ## Current state
 See [implementation status](docs/IMPLEMENTATION_STATUS.md) and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phase 1 core identity, database permissions, account recovery, profiles, role switching and the guarded administrator bootstrap are implemented. Later phases are still in progress.
 
-The `main` branch is the working implementation branch. Cloudflare production publishing, external domain purchases and live payments are separate release actions and have not been triggered.
+The `main` branch is the working implementation branch. The connected Cloudflare Pages project is configured for automatic production builds from `main`, so commits can trigger that integration. Do not treat this as a separate manual release. Customer site deployments, Hostinger registrations and live payments are not initiated by code changes.
