@@ -3,10 +3,10 @@ const MAX_FILES = 1000;
 const MAX_UNCOMPRESSED = 13 * 1024 * 1024;
 
 function savedToken() {
-  for (const storage of [localStorage, sessionStorage]) {
+  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
     try {
-      const saved = JSON.parse(storage.getItem(AUTH_STORAGE_KEY) || "null");
-      const session = saved?.currentSession || saved;
+      const saved = JSON.parse(getStorage().getItem(AUTH_STORAGE_KEY) || "null");
+      const session = saved?.currentSession || saved?.session || saved;
       if (session?.access_token &&
           (!session.expires_at || session.expires_at * 1000 > Date.now() + 15000)) {
         return session.access_token;
