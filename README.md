@@ -25,7 +25,7 @@ Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` belong in the brows
 ## Approved operating rules
 - Public customer registration; developers invited by admins only. One account can hold multiple roles.
 - Cloudflare Pages only; GitHub repository connection and ZIP upload. ZIP first, followed by individual-file updates.
-- DEVPAGES centrally manages `.pages.dev` addresses. Hostinger is intended for external domains, subject to API/account validation. Domain renewals are manual.
+- DEVPAGES centrally manages `.pages.dev` addresses. Hostinger is the external registrar workflow; domain registration and renewals are manual. Cloudflare Pages custom-domain attachment and DNS verification are managed from the DEVPAGES domain centre.
 - Hosting billing is monthly or annual. Seven-day grace period after failed payment, then suspend while preserving website data; restore after payment.
 - NGN and USD supported separately. One currency per order, with no silent conversion. Paystack is intended, subject to account capability verification.
 - Clients pay developers directly. Developers record client payments and remit the agreed percentage or fixed amount under their agreement; administrators confirm receipt. No commissions or payout-request system.
