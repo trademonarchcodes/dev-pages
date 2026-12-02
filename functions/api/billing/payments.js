@@ -10,7 +10,7 @@ export async function onRequestGet({ request, env }) {
     return json({ error: "Request origin rejected." }, 403);
   }
 
-  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "");
+  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return json({ error: "Please sign in." }, 401);
   if (!env.DB) return json({ error: "Payment history database is not configured." }, 503);
   const supabaseUrl = env.SUPABASE_URL || "https://xkkczzhjffocfywjlukr.supabase.co";
@@ -21,7 +21,7 @@ export async function onRequestGet({ request, env }) {
     const authTimer = setTimeout(() => authController.abort(), 8000);
     let auth, user;
     try {
-      auth = await fetch(supabaseUrl.replace(/\\/$/, "") + "/auth/v1/user", {
+      auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
         headers: { apikey: publishableKey, Authorization: "Bearer " + token },
         signal: authController.signal
       });
