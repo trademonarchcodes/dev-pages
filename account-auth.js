@@ -31,6 +31,22 @@ async function getAccountSession() {
   ]);
 }
 
+async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
+    const raw = await response.text();
+    let payload;
+    try { payload = raw ? JSON.parse(raw) : {}; }
+    catch { throw new Error("The server returned an unreadable response. Please refresh and try again."); }
+    return { response, payload };
+  } catch (error) {
+    if (error?.name === "AbortError") throw new Error("This request timed out. Check your connection and tap Try again.");
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
 
 // Preserve personal partner invitations through signup and email confirmation.
 const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
@@ -587,7 +603,7 @@ async function loadDeveloperProfile(user) {
       ? "Developer profile request timed out. Check your connection and tap Developer profile again."
       : (error.message || "Developer profile could not be loaded.");
     if (profileLink) {
-      profileLink.textContent = "Profile link unavailable";
+      profileLink.textContent = "Profile unavailable · " + message;
       profileLink.removeAttribute("href");
     }
     if (note) { note.textContent = message; note.style.color = "#ff8b94"; }
@@ -603,13 +619,16 @@ async function loadBillingStatus(user) {
   try {
     const { data: sessionData } = await getAccountSession();
     const token = sessionData.session?.access_token;
-    const response = await fetch("/api/billing/status", { headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" } });
-    const payload = await response.json();
+    if (!token) throw new Error("Your session has expired. Please sign in again.");
+    const { response, payload } = await fetchAccountJson("/api/billing/status", {
+      headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
+    }, 15000);
     if (!response.ok) throw new Error(payload.error || "Billing details unavailable.");
     let hostingHealth = { connected: false, message: "Hosting status could not be verified. Your DEVPAGES account remains available." };
     try {
-      const healthResponse = await fetch("/api/hosting/status", { headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }, cache: "no-store" });
-      const healthPayload = await healthResponse.json();
+      const { response: healthResponse, payload: healthPayload } = await fetchAccountJson("/api/hosting/status", {
+        headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
+      }, 12000);
       if (healthResponse.ok && healthPayload.hosting) hostingHealth = healthPayload.hosting;
       else if (healthResponse.status === 401) throw new Error("Your session has expired. Please sign in again.");
     } catch (healthError) {
@@ -647,7 +666,24 @@ async function loadBillingStatus(user) {
     if (dashNote) dashNote.hidden = false;
     if (authMessage) authMessage.hidden = false;
     const websitesEmpty = $("websites-empty-state");
-    if (websitesEmpty) websitesEmpty.hidden = hostingReady;
+    if (websitesEmpty) {
+      websitesEmpty.hidden = hostingReady;
+      const copy = websitesEmpty.querySelector("p");
+      if (copy) copy.textContent = !hostingReady
+        ? "Managed hosting is not connected yet: " + hostingDiagnostic + " Your websites cannot be listed until the Cloudflare hosting connection is active."
+        : "Your website projects will appear here.";
+      let retry = websitesEmpty.querySelector("[data-retry-hosting]");
+      if (!hostingReady && !retry) {
+        retry = document.createElement("button");
+        retry.type = "button";
+        retry.dataset.retryHosting = "1";
+        retry.className = "auth-submit";
+        retry.textContent = "Check hosting connection ↻";
+        retry.style.marginTop = "14px";
+        retry.addEventListener("click", () => loadBillingStatus(user));
+        websitesEmpty.append(retry);
+      } else if (hostingReady && retry) retry.remove();
+    }
     for (const sectionId of ["projects-card","domains-section"]) {
       const section = $(sectionId);
       if (section) section.hidden = !hostingReady;
@@ -1000,22 +1036,9 @@ async function loadPaymentHistory(user) {
     if (sessionError) throw sessionError;
     const token = sessionData.session?.access_token;
     if (!token) throw new Error("Your session has expired. Please sign in again.");
-    const controller = new AbortController();
-    const requestTimer = setTimeout(() => controller.abort(), 12000);
-    let response;
-    try {
-      response = await fetch("/api/billing/payments", {
-        headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" },
-        cache: "no-store",
-        signal: controller.signal
-      });
-    } catch (requestError) {
-      if (requestError.name === "AbortError") throw new Error("Payment history request timed out. Check your connection and tap Try again.");
-      throw requestError;
-    } finally {
-      clearTimeout(requestTimer);
-    }
-    const payload = await response.json();
+    const { response, payload } = await fetchAccountJson("/api/billing/payments", {
+      headers: { Authorization: "Bearer " + token, "Cache-Control": "no-store" }
+    }, 15000);
     if (!response.ok) throw new Error(payload.error || "Payment history is unavailable.");
     const payments = Array.isArray(payload.payments) ? payload.payments : [];
     const summary = payload.summary || {};
