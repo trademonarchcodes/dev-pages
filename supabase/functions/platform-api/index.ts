@@ -803,7 +803,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "list-customer-domains") {
     const { data, error } = await privateDb.from("external_domains")
-      .select("id,project_id,domain_name,registrar,status,registered_at,expires_at,renewal_mode,dns_records,last_verified_at,created_at")
+      .select("id,project_id,domain_name,registrar,status,registered_at,expires_at,renewal_mode,dns_records,last_verified_at,cloudflare_domain_status,cloudflare_validation_data,cloudflare_verification_data,created_at")
       .eq("owner_id", userId).order("created_at", { ascending: false });
     if (error) return json({ error: "Could not load your domains: " + error.message }, 500);
     return json({ domains: data || [] });
