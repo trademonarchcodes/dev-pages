@@ -26,9 +26,10 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
   let totalBytes = 0;
   let failed = false;
   let finished = false;
+  let inputEnded = false;
 
   const finish = () => {
-    if (failed || finished) return;
+    if (failed || finished || !inputEnded) return;
     if (!opened || completed !== opened) {
       failed = true;
       reject(new Error("ZIP archive is empty or incomplete"));
@@ -36,7 +37,7 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
     }
     // GitHub ZIP archives wrap the website in one repository-name directory.
     // Strip that wrapper only when every extracted file shares the same top-level folder.
-    if (output.length) {
+    if (stripRootFolder && output.length) {
       const firstSegment = output[0].path.split("/")[0];
       const prefix = firstSegment + "/";
       if (output.every((file) => file.path.startsWith(prefix))) {
@@ -92,7 +93,7 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
           output.push({ path, bytes });
         }
         completed++;
-        if (completed === opened) finish();
+        if (inputEnded && completed === opened) finish();
       }
     };
     file.start();
@@ -102,6 +103,8 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
   unzip.register(UnzipPassThrough);
   try {
     unzip.push(archive, true);
+    inputEnded = true;
+    if (completed === opened) finish();
   } catch (error) {
     failed = true;
     reject(error);
@@ -593,7 +596,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to Supabase Edge Function secrets." }, 503);
 
     const { data: project, error: projectError } = await db.from("website_projects")
-      .select("id,owner_id,name,slug,cloudflare_project_id,pages_url")
+      .select("id,owner_id,name,slug,cloudflare_project_id,pages_url,production_branch")
       .eq("id", projectId).eq("owner_id", userId).maybeSingle();
     if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(project.slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(project.slug))
@@ -646,7 +649,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         if (!message.startsWith("CF:404:")) throw error;
-        cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: "main" });
+        cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: project.production_branch || "main" });
+        if (!cfProject?.id) throw new Error("Cloudflare created the Pages project but did not return its project ID");
+        const { error: linkError } = await db.from("website_projects").update({
+          cloudflare_project_id: cfProject.id,
+          pages_url: "https://" + String(cfProject.subdomain || (project.slug + ".pages.dev"))
+        }).eq("id", projectId).eq("owner_id", userId).is("cloudflare_project_id", null);
+        if (linkError) throw new Error("Cloudflare project was created but could not be linked to DEVPAGES: " + linkError.message);
       }
 
       // Cloudflare requires a short-lived Pages upload JWT for asset-store operations.
@@ -674,7 +683,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
       const form = new FormData();
       form.append("manifest", JSON.stringify(manifest));
-      form.append("branch", "main");
+      form.append("branch", project.production_branch || "main");
       const deployed = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments", "POST", form);
       const pagesSubdomain = String(cfProject.subdomain || (project.slug + ".pages.dev"));
       const pagesUrl = pagesSubdomain.startsWith("http") ? pagesSubdomain : "https://" + pagesSubdomain;
