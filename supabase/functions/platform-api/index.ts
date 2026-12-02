@@ -1032,6 +1032,24 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, project: data });
   }
 
+  if (action === "admin-assign-project-member") {
+    if (!isAdmin) return json({error:"Administrator access required"},403);
+    const projectId=String(input.project_id||"");
+    const memberId=String(input.user_id||"");
+    const accessLevel=String(input.access_level||"editor");
+    if(!projectId||!memberId||!["editor","viewer"].includes(accessLevel))return json({error:"Project, Developer Partner and valid access level are required"},400);
+    const {data:memberRole,error:roleError}=await db.from("user_roles").select("role").eq("user_id",memberId).eq("role","developer").maybeSingle();
+    if(roleError||!memberRole)return json({error:"The selected account is not a Developer Partner"},400);
+    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
+    if(projectError||!project)return json({error:"Website project not found"},404);
+    if(project.owner_id===memberId)return json({error:"The project owner does not need a member assignment"},400);
+    const {error}=await db.from("project_members").upsert({project_id:projectId,user_id:memberId,access_level:accessLevel},{onConflict:"project_id,user_id"});
+    if(error)return json({error:error.message},400);
+    await audit("admin.developer_partner_project_assigned","website_project",projectId,{member_id:memberId,access_level:accessLevel});
+    await db.from("notifications").insert({user_id:memberId,title:"A client project was assigned to you",body:"A DEVPAGES administrator has shared a website project with your Developer Partner account. Open Assigned Projects to view it.",channel:"in_app"});
+    return json({ok:true});
+  }
+
   if (action === "admin-list-projects") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
     const { data, error } = await db.from("website_projects")
