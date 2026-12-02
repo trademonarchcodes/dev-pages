@@ -44,7 +44,41 @@ export async function onRequestGet({ request, env }) {
       }, 502);
     }
     if (!Array.isArray(rows) || !rows[0]) {
-      return json({ error: "No profile is linked to this account yet. Check that the developer profile migration and signup trigger are active." }, 404);
+      // Older accounts can predate the signup trigger. If the server has its
+      // service credential, create the missing row for this verified user
+      // rather than leaving the dashboard profile panel stuck empty.
+      if (!serviceKey) {
+        return json({ error: "No developer profile is linked to this account. Please contact DEVPAGES support so it can be created safely." }, 404);
+      }
+      const displayName = String(
+        user.user_metadata?.preferred_developer_name ||
+        user.user_metadata?.full_name ||
+        user.email?.split("@")[0] ||
+        "Developer"
+      ).trim().replace(/\s+/g, " ").slice(0, 40) || "Developer";
+      const baseSlug = displayName.toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "developer";
+      const slug = baseSlug + "-" + user.id.replace(/-/g, "").slice(0, 6);
+      const createResponse = await fetch(base + "/rest/v1/developer_profiles?on_conflict=id", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          Prefer: "resolution=ignore-duplicates,return=representation"
+        },
+        body: JSON.stringify({ id: user.id, slug, display_name: displayName })
+      });
+      if (!createResponse.ok) {
+        const detail = await createResponse.text().catch(() => "");
+        return json({ error: "Your developer profile could not be initialized. " + String(detail).slice(0, 180) }, 502);
+      }
+      const retryResponse = await fetch(url, { headers, cache: "no-store" });
+      const retryRows = retryResponse.ok ? await retryResponse.json().catch(() => []) : [];
+      if (!Array.isArray(retryRows) || !retryRows[0]) {
+        return json({ error: "Your developer profile was initialized but could not be read back. Please refresh and try again." }, 502);
+      }
+      return json({ profile: retryRows[0], created: true });
     }
     return json({ profile: rows[0] });
   } catch (error) {
