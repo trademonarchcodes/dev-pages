@@ -93,31 +93,7 @@ async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
 const partnerInviteParam = new URLSearchParams(location.search).get("partner_invite");
 if (partnerInviteParam) { try { sessionStorage.setItem("devpages_partner_invite", partnerInviteParam); } catch (error) { console.warn("Could not preserve partner invitation in this browser.", error); } }
 
-const dashboard = $("private-dashboard");
-const pageNames = { overview: "Overview", websites: "My websites", domains: "Domain Centre", profile: "Developer profile", billing: "Billing & payments", partner: "Partner programme" };
-function setDashboardPage(page, updateUrl = true) {
-  if (!pageNames[page]) page = "overview";
-  dashboard?.classList.add("dashboard-ready");
-  document.querySelectorAll("[data-dashboard-view]").forEach(view => {
-    const active = view.dataset.dashboardView === page;
-    view.classList.toggle("is-current", active);
-    view.hidden = !active;
-  });
-  document.querySelectorAll("[data-dashboard-page]").forEach(button => {
-    const active = button.dataset.dashboardPage === page;
-    button.classList.toggle("is-active", active);
-    if (active) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
-  const title = $("workspace-page-title");
-  if (title) title.textContent = pageNames[page];
-  if (updateUrl && location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
-  dashboard?.classList.remove("menu-open");
-  $("workspace-menu-toggle")?.setAttribute("aria-expanded", "false");
-  $("workspace-menu-toggle")?.setAttribute("aria-label", "Open dashboard navigation");
-}
-// Navigation and sign-out are handled by the independent classic account-controls.js script.
-setDashboardPage(location.hash.slice(1), false);
+// Navigation and sign-out are owned by the single classic account-controls.js controller.
 
 function loadSupabaseScript(src) {
   return new Promise((resolve, reject) => {
@@ -512,6 +488,23 @@ if ($("account-name")) {
     const status = $("account-status");
     if (status) status.textContent = "Session could not be loaded";
     showMessage("Your saved sign-in session could not be read. Please sign in again. Your account and registration details have not been changed.", "error");
+    const ordersRoot = $("member-domain-orders");
+    if (ordersRoot && ordersRoot.querySelector(".billing-loader")) {
+      ordersRoot.replaceChildren();
+      const state = document.createElement("div");
+      state.className = "billing-state billing-state-error";
+      const heading = document.createElement("strong");
+      heading.textContent = "Your domain orders could not be checked";
+      const copy = document.createElement("p");
+      copy.textContent = accountError.message || "Please sign in again, then return to your dashboard. Your saved orders have not been changed.";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "billing-refresh-button";
+      retry.textContent = "↻ Reload dashboard";
+      retry.addEventListener("click", () => location.reload());
+      state.append(heading, copy, retry);
+      ordersRoot.append(state);
+    }
   }
 }
 
@@ -751,7 +744,13 @@ async function loadDeveloperProfile(user) {
   }
 }
 
-async function loadBillingStatus(user) {
+let billingStatusInFlight = null;
+function loadBillingStatus(user) {
+  if (billingStatusInFlight) return billingStatusInFlight;
+  billingStatusInFlight = loadBillingStatusInternal(user).finally(() => { billingStatusInFlight = null; });
+  return billingStatusInFlight;
+}
+async function loadBillingStatusInternal(user) {
   const summary = $("billing-summary");
   const list = $("domain-list");
   const paymentsSection = $("payments-section");
@@ -1189,7 +1188,13 @@ async function loadBillingStatus(user) {
   }
 }
 
-async function loadPaymentHistory(user) {
+let paymentHistoryInFlight = null;
+function loadPaymentHistory(user) {
+  if (paymentHistoryInFlight) return paymentHistoryInFlight;
+  paymentHistoryInFlight = loadPaymentHistoryInternal(user).finally(() => { paymentHistoryInFlight = null; });
+  return paymentHistoryInFlight;
+}
+async function loadPaymentHistoryInternal(user) {
   const history = $("payment-history");
   if (!history) return;
   const totalPaid = $("billing-total-paid");
@@ -1490,7 +1495,13 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
 });
 
 
-async function loadMemberDomainOrders(user) {
+let memberOrdersInFlight = null;
+function loadMemberDomainOrders(user) {
+  if (memberOrdersInFlight) return memberOrdersInFlight;
+  memberOrdersInFlight = loadMemberDomainOrdersInternal(user).finally(() => { memberOrdersInFlight = null; });
+  return memberOrdersInFlight;
+}
+async function loadMemberDomainOrdersInternal(user) {
   const root = $("member-domain-orders");
   if (!root) return;
   const renderState = (title, description, retry = false) => {
