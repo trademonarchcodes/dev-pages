@@ -544,8 +544,11 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(insertError)return json({error:"Could not create your application."},500);
     const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"");
     if(isTestAccount){
+      const testCheckoutUrl=appUrl+"/?partner_payment="+encodeURIComponent(reference);
+      const {error:saveTestUrlError}=await privateDb.from("developer_partner_applications").update({checkout_url:testCheckoutUrl}).eq("id",application.id);
+      if(saveTestUrlError)return json({error:"Could not save the test application confirmation link."},500);
       await audit("developer.partner_test_application_started","developer_partner_application",application.id,{currency,amount_minor:amount});
-      return json({ok:true,application_id:application.id,authorization_url:appUrl+"/?partner_payment="+encodeURIComponent(reference),reference,currency,amount_minor:amount,simulated:true});
+      return json({ok:true,application_id:application.id,authorization_url:testCheckoutUrl,reference,currency,amount_minor:amount,simulated:true});
     }
     try{
       const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({email,amount,currency,reference,callback_url:appUrl+"/?partner_payment="+encodeURIComponent(reference),metadata:{platform:"DEVPAGES",purpose:"developer_partner_application",application_id:application.id,user_id:userId}})});
