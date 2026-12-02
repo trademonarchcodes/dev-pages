@@ -637,11 +637,16 @@ async function loadDeveloperProfile(user) {
         }
         setBusy(button, true, "Saving profile…");
         try {
+          const { data: currentSessionData } = await getAccountSession();
+          const accessToken = currentSessionData?.session?.access_token;
+          if (!accessToken) throw new Error("Your session has expired. Please sign in again.");
+          const supabaseBase = "https://xkkczzhjffocfywjlukr.supabase.co";
+          const publishableKey = "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN";
+          const authHeaders = { apikey: publishableKey, Authorization: "Bearer " + accessToken };
           let avatarUrl = profile.avatar_url || null;
           let uploadedAvatarPath = null;
           let previousAvatarPath = null;
           const avatarFile = $("developer-avatar-file")?.files?.[0];
-          const avatarBucket = supabase.storage.from("developer-avatars");
           if (avatarFile) {
             const extension = avatarFile.type === "image/png" ? "png" : avatarFile.type === "image/webp" ? "webp" : "jpg";
             uploadedAvatarPath = user.id + "/avatar." + extension;
@@ -651,32 +656,49 @@ async function loadDeveloperProfile(user) {
                 const marker = "/object/public/developer-avatars/";
                 const markerIndex = previousUrl.pathname.indexOf(marker);
                 if (markerIndex >= 0) previousAvatarPath = decodeURIComponent(previousUrl.pathname.slice(markerIndex + marker.length));
-              } catch (error) {
-                console.warn("Could not identify previous avatar file for cleanup.");
-              }
+              } catch {}
             }
-            const { error: uploadError } = await avatarBucket.upload(uploadedAvatarPath, avatarFile, {
-              cacheControl: "3600", upsert: true, contentType: avatarFile.type
+            const objectPath = uploadedAvatarPath.split("/").map(encodeURIComponent).join("/");
+            const uploadResponse = await fetch(supabaseBase + "/storage/v1/object/developer-avatars/" + objectPath, {
+              method: "POST",
+              headers: { ...authHeaders, "Content-Type": avatarFile.type, "x-upsert": "true", "Cache-Control": "max-age=3600" },
+              body: avatarFile
             });
-            if (uploadError) throw uploadError;
-            avatarUrl = avatarBucket.getPublicUrl(uploadedAvatarPath).data.publicUrl;
-          }
-          const { error: saveError } = await supabase.from("developer_profiles").update({
-            display_name: displayName, bio, website_url: website || null,
-            show_credit: $("developer-show-credit").checked,
-            avatar_url: avatarUrl
-          }).eq("id", user.id);
-          if (saveError) {
-            if (uploadedAvatarPath && uploadedAvatarPath !== previousAvatarPath) {
-              await avatarBucket.remove([uploadedAvatarPath]);
+            if (!uploadResponse.ok) {
+              const detail = await uploadResponse.text().catch(() => "");
+              throw new Error("Profile image upload failed. " + detail.slice(0, 180));
             }
-            throw saveError;
+            avatarUrl = supabaseBase + "/storage/v1/object/public/developer-avatars/" + objectPath;
+          }
+          const saveResponse = await fetch(supabaseBase + "/rest/v1/developer_profiles?id=eq." + encodeURIComponent(user.id), {
+            method: "PATCH",
+            headers: { ...authHeaders, "Content-Type": "application/json", Prefer: "return=minimal" },
+            body: JSON.stringify({
+              display_name: displayName, bio, website_url: website || null,
+              show_credit: $("developer-show-credit").checked,
+              avatar_url: avatarUrl
+            })
+          });
+          if (!saveResponse.ok) {
+            if (uploadedAvatarPath) {
+              const cleanupPath = uploadedAvatarPath.split("/").map(encodeURIComponent).join("/");
+              await fetch(supabaseBase + "/storage/v1/object/developer-avatars/" + cleanupPath, { method: "DELETE", headers: authHeaders }).catch(() => {});
+            }
+            const detail = await saveResponse.text().catch(() => "");
+            throw new Error("Developer profile could not be saved. " + detail.slice(0, 180));
           }
           if (uploadedAvatarPath && previousAvatarPath && previousAvatarPath !== uploadedAvatarPath) {
-            const { error: deleteError } = await avatarBucket.remove([previousAvatarPath]);
-            if (deleteError) console.warn("Old avatar cleanup failed:", deleteError.message);
+            await fetch(supabaseBase + "/storage/v1/object/developer-avatars", {
+              method: "DELETE",
+              headers: { ...authHeaders, "Content-Type": "application/json" },
+              body: JSON.stringify({ prefixes: [previousAvatarPath] })
+            }).catch(error => console.warn("Old avatar cleanup failed:", error));
           }
-          await supabase.auth.updateUser({ data: { preferred_developer_name: displayName, full_name: displayName } });
+          await fetch(supabaseBase + "/auth/v1/user", {
+            method: "PUT",
+            headers: { ...authHeaders, "Content-Type": "application/json" },
+            body: JSON.stringify({ data: { preferred_developer_name: displayName, full_name: displayName } })
+          }).catch(error => console.warn("Developer name metadata update failed:", error));
           $("account-name").textContent = displayName;
           if (avatarFile) {
             profile.avatar_url = avatarUrl;
