@@ -26,3 +26,9 @@
 
 /reset-password.html
   X-Robots-Tag: noindex, nofollow
+
+/account-auth.js
+  Cache-Control: no-store
+
+/domain-centre.js
+  Cache-Control: no-store
