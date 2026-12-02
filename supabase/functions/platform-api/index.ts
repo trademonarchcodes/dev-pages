@@ -1,5 +1,5 @@
 import { withSupabase } from "npm:@supabase/server@1.10.0";
-import { Unzip, UnzipInflate, UnzipPassThrough } from "npm:fflate@0.8.2";
+import { Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "npm:fflate@0.8.2";
 import md5 from "npm:js-md5@0.8.3";
 
 type Context = {
@@ -503,6 +503,61 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       return json({ ok: true, upload_id: upload.id, repository: fullName, branch: selectedBranch });
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : "GitHub repository import failed" }, 500);
+    }
+  }
+
+  if (action === "update-website-files") {
+    const projectId = String(input.project_id || "");
+    const uploadId = String(input.upload_id || "");
+    if (!projectId || !uploadId) return json({ error: "Project and update archive are required" }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    const { data: incoming, error: incomingError } = await privateDb.from("website_uploads")
+      .select("id,storage_path,status").eq("id", uploadId).eq("project_id", projectId).eq("uploaded_by", userId).maybeSingle();
+    if (incomingError || !incoming || incoming.status !== "uploaded") return json({ error: "New file archive not found" }, 404);
+    const { data: previous } = await privateDb.from("website_uploads").select("storage_path")
+      .eq("project_id", projectId).eq("status", "deployed").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (!previous?.storage_path) return json({ error: "This project has no deployed source archive to update" }, 409);
+    try {
+      const [baseDownload, updateDownload] = await Promise.all([
+        db.storage.from("website-source-archives").download(previous.storage_path),
+        db.storage.from("website-source-archives").download(incoming.storage_path)
+      ]);
+      if (baseDownload.error || !baseDownload.data || updateDownload.error || !updateDownload.data) {
+        return json({ error: "Could not retrieve the current website or update archive" }, 500);
+      }
+      const baseFiles = await unzipWebsite(new Uint8Array(await baseDownload.data.arrayBuffer()));
+      const updateFiles = await unzipWebsite(new Uint8Array(await updateDownload.data.arrayBuffer()));
+      const merged = new Map<string, Uint8Array>();
+      for (const file of baseFiles) merged.set(file.path, file.bytes);
+      for (const file of updateFiles) merged.set(file.path, file.bytes);
+      if (!merged.has("index.html")) return json({ error: "Updated website must retain its root index.html" }, 400);
+      if (merged.size > 2000 || [...merged.values()].reduce((sum, bytes) => sum + bytes.length, 0) > 100 * 1024 * 1024) {
+        return json({ error: "Updated website exceeds the total file or extraction limits" }, 400);
+      }
+      const zipEntries: Record<string, Uint8Array> = {};
+      for (const [path, bytes] of merged) zipEntries[path] = bytes;
+      const combined = zipSync(zipEntries, { level: 6 });
+      if (combined.byteLength > 50 * 1024 * 1024) return json({ error: "Merged website archive exceeds the 50 MB storage limit" }, 400);
+      const storagePath = userId + "/" + projectId + "/" + Date.now() + "-merged-update.zip";
+      const { error: storageError } = await db.storage.from("website-source-archives").upload(storagePath, combined, {
+        upsert: false, contentType: "application/zip"
+      });
+      if (storageError) return json({ error: "Could not save merged website archive: " + storageError.message }, 500);
+      const { data: mergedUpload, error: mergedError } = await privateDb.from("website_uploads").insert({
+        project_id: projectId, uploaded_by: userId, storage_path: storagePath,
+        original_filename: "merged-website-update.zip", file_size_bytes: combined.byteLength, status: "uploaded"
+      }).select("id").single();
+      if (mergedError) {
+        await db.storage.from("website-source-archives").remove([storagePath]);
+        return json({ error: "Could not register merged website archive: " + mergedError.message }, 500);
+      }
+      await privateDb.from("website_uploads").update({ status: "accepted" }).eq("id", incoming.id);
+      await audit("website.files_merged", "website_project", projectId, { updated_files: updateFiles.length, total_files: merged.size });
+      return json({ ok: true, upload_id: mergedUpload.id, updated_files: updateFiles.length, total_files: merged.size });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "Could not merge website files" }, 400);
     }
   }
 
