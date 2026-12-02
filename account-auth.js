@@ -423,21 +423,18 @@ async function loadDeveloperProfile(user) {
     const timeout = setTimeout(() => controller.abort(), 10000);
     let profileRows;
     try {
-      const response = await fetch(
-        "https://xkkczzhjffocfywjlukr.supabase.co/rest/v1/developer_profiles?select=slug,display_name,bio,website_url,show_credit,avatar_url&id=eq." + encodeURIComponent(user.id),
-        {
-          headers: {
-            apikey: "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
-            Authorization: "Bearer " + session.access_token,
-            Accept: "application/json"
-          },
-          cache: "no-store",
-          signal: controller.signal
-        }
-      );
+      const response = await fetch("/api/developer-profile", {
+        headers: {
+          Authorization: "Bearer " + session.access_token,
+          Accept: "application/json"
+        },
+        cache: "no-store",
+        signal: controller.signal
+      });
       const responseText = await response.text();
-      if (!response.ok) throw new Error("Developer profile request failed (HTTP " + response.status + "). " + responseText.slice(0, 240));
-      profileRows = responseText ? JSON.parse(responseText) : [];
+      const payload = responseText ? JSON.parse(responseText) : {};
+      if (!response.ok) throw new Error(payload.error || "Developer profile request failed (HTTP " + response.status + ").");
+      profileRows = payload.profile ? [payload.profile] : [];
     } finally {
       clearTimeout(timeout);
     }
