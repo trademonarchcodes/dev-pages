@@ -14,16 +14,24 @@ export async function onRequestGet({ request, env }) {
     // deliberately not required for ordinary profile reads.
     const base = (env.SUPABASE_URL || SUPABASE_URL).replace(/\/$/, "");
     const key = env.SUPABASE_PUBLISHABLE_KEY || PUBLISHABLE_KEY;
+    // getUser has already verified the caller. The server-side key is used
+    // only for a profile row scoped to that verified user ID.
+    const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
     const headers = {
-      apikey: key,
-      Authorization: "Bearer " + token,
+      apikey: serviceKey || key,
+      Authorization: "Bearer " + (serviceKey || token),
       Accept: "application/json"
     };
     const select = "id,slug,display_name,bio,website_url,show_credit,avatar_url";
     const url = base + "/rest/v1/developer_profiles?select=" + select +
       "&id=eq." + encodeURIComponent(user.id) + "&limit=1";
-    const response = await fetch(url, { headers, cache: "no-store" });
-    const responseText = await response.text();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let response, responseText;
+    try {
+      response = await fetch(url, { headers, cache: "no-store", signal: controller.signal });
+      responseText = await response.text();
+    } finally { clearTimeout(timer); }
     let rows;
     try { rows = responseText ? JSON.parse(responseText) : []; }
     catch { return json({ error: "Profile storage returned an unreadable response." }, 502); }
@@ -40,6 +48,6 @@ export async function onRequestGet({ request, env }) {
     }
     return json({ profile: rows[0] });
   } catch (error) {
-    return json({ error: error?.message || "Developer profile could not be loaded." }, 500);
+    return json({ error: error?.name === "AbortError" ? "Developer profile storage timed out. Please try again." : (error?.message || "Developer profile could not be loaded.") }, 500);
   }
 }
