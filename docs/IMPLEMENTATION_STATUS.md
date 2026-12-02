@@ -27,7 +27,8 @@
 - [x] Custom-domain requests are linked to projects and recorded for manual Hostinger registration; customer domain centre and admin DNS/status/expiry management are connected.
 - [x] Cloudflare Pages custom-domain attach and verification refresh are integrated; DNS validation/verification instructions are stored against each domain.
 - [x] Domain renewals remain manual as approved.
-- [x] Supabase Edge Function `platform-api` deployed at version 11 with Phase 2 and Phase 3 endpoints.
+- [x] Supabase Edge Function `platform-api` deployed at version 13 with Phase 2 and Phase 3 endpoints.
+- [x] Supabase Edge Function `paystack-webhook` deployed at version 2 with Paystack refund-reference matching and idempotent settlement.
 - [x] Supabase Edge Functions `paystack-webhook` and `billing-maintenance` deployed (public endpoints protected by Paystack HMAC signature and a dedicated cron secret respectively).
 - [ ] Configure Cloudflare Pages and GitHub OAuth secrets in Supabase before provider-dependent live flows can operate.
 - [ ] Complete integrated customer/browser tests during the final acceptance phase; no test customer website has been deployed.
@@ -39,10 +40,13 @@
 - [x] Seven-day grace-period state machine, data-preserving suspension/restoration and customer notifications; daily scheduled maintenance function is deployed, awaiting secret and schedule configuration.
 - [x] Developer agreement validation, client payment recording, exact fixed/percentage remittance calculation, duplicate prevention, admin receipt confirmation and double-entry ledger postings.
 - [x] Partner profiles, partner lead capture and admin lead pipeline management.
-- [x] NGN/USD chart of accounts, balanced journal entries, immutable posted ledger and idempotent payment/refund settlement helpers.
+- [x] NGN/USD chart of accounts, balanced journal entries, immutable posted ledger, idempotent payment/refund settlement, provider fee recognition and administrator cost/adjustment entries.
+- [x] Customer billing, admin hosting plans/payments/refunds/ledger, developer finance/remittances, partner profiles and partner lead pipeline interfaces.
+- [x] Customer notifications on successful hosting payments/refunds and grace-period/suspension events.
 - [ ] Configure Paystack test/live credentials, signing secret and merchant currency capabilities.
 - [ ] Configure the daily Supabase scheduled invocation for `billing-maintenance`.
 - [ ] End-to-end payment, webhook, refund and subscription failure testing after test credentials are configured.
+- [x] GitHub Actions production build and TypeScript validation passed on the latest Phase 3 dashboard changes.
 
 ## Phase 4 — Dashboards and UX
 - [ ] Complete customer, developer, partner and admin dashboard modules.
