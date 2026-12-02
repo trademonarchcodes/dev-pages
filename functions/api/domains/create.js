@@ -16,6 +16,19 @@ export async function onRequestPost({ request, env }) {
       return json({ error: "Enter a valid name using 1–50 lowercase letters, numbers or hyphens. You can enter the name alone or include .pages.dev." }, 400);
     }
 
+    // Make retries idempotent: reuse a project already created for this account.
+    const existing = await env.DB.prepare(
+      "SELECT id, hostname, status, expires_at, promo_eligible FROM managed_domains WHERE user_id=? AND project_name=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1"
+    ).bind(user.id, name).first();
+    if (existing) {
+      return json({
+        domain: { id: existing.id, hostname: existing.hostname, status: existing.status, expires_at: existing.expires_at },
+        already_existing: true,
+        promo: Number(existing.promo_eligible) === 1,
+        setup_fee_ngn: Number(existing.promo_eligible) === 1 ? 0 : 16000
+      });
+    }
+
     // Allocate new projects to the first active DevCloud with capacity.
     // Existing projects retain their saved cloudflare_account_id and are never migrated.
     const accountsResult = await env.DB.prepare(
