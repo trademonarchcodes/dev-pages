@@ -1,3 +1,4 @@
+import { readSavedAccountSession, getStoredAccountSession } from "./account-session.js";
 let createClient;
 let activeSupabaseClient = null;
 // Reveal the dashboard shell immediately. Account data is still loaded only
@@ -8,94 +9,26 @@ if (dashboardShell) dashboardShell.hidden = false;
 const $ = (id) => document.getElementById(id);
 
 const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
-function readSavedAccountSession() {
-  // Resolve each storage object inside its own try block. Accessing the
-  // localStorage/sessionStorage property itself can throw on mobile browsers.
-  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
-    try {
-      const storage = getStorage();
-      const raw = storage.getItem(AUTH_STORAGE_KEY);
-      if (!raw) continue;
-      const saved = JSON.parse(raw);
-      const session = saved && (saved.currentSession || saved.session || saved);
-      if (session?.access_token) return session;
-    } catch (error) {
-      console.warn("DEVPAGES session storage area is unavailable.", error);
-    }
-  }
-  return null;
-}
 async function getAccountSession() {
-  const withTimeout = (promise, message) => {
-    let timer;
-    return Promise.race([
-      promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), 8000); })
-    ]).finally(() => clearTimeout(timer));
-  };
-  const saved = readSavedAccountSession();
-  const isUsable = session => Boolean(session?.access_token &&
-    (!session.expires_at || Number(session.expires_at) * 1000 > Date.now() + 30000));
-  if (isUsable(saved) && (!saved.expires_at || Number(saved.expires_at) * 1000 > Date.now() + 60000)) {
-    return { data: { session: saved }, error: null };
-  }
-
-  // Refresh through Supabase Auth REST first, then let the SDK retry if needed.
-  let directRefreshError = null;
-  if (saved?.refresh_token) {
-    try {
-      const response = await withTimeout(fetch(
-        "https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/token?grant_type=refresh_token",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "apikey": "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN"
-          },
-          body: JSON.stringify({ refresh_token: saved.refresh_token }),
-          cache: "no-store"
-        }
-      ), "Your secure session refresh timed out. Please check your connection.");
-      const refreshed = await response.json().catch(() => ({}));
-      if (response.ok && refreshed.access_token && refreshed.refresh_token && refreshed.user) {
-        const nextSession = {
-          access_token: refreshed.access_token,
-          token_type: refreshed.token_type || "bearer",
-          expires_in: refreshed.expires_in,
-          expires_at: refreshed.expires_at || Math.floor(Date.now() / 1000) + Number(refreshed.expires_in || 3600),
-          refresh_token: refreshed.refresh_token,
-          user: refreshed.user
-        };
-        try { window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
-        try { window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
-        return { data: { session: nextSession }, error: null };
-      }
-      if (!response.ok) throw new Error(refreshed.msg || refreshed.message || refreshed.error_description || "Your saved session could not be refreshed.");
-    } catch (refreshError) {
-      // Do not stop recovery here. Give Supabase JS a second chance to restore
-      // a session that may still be available through its own storage adapter.
-      directRefreshError = refreshError;
-    }
-  }
-
-  if (isUsable(saved)) return { data: { session: saved }, error: null };
   try {
-    const result = await withTimeout(
-      (await ensureSupabaseClient()).auth.getSession(),
-      "Session check timed out. Please sign in again."
-    );
-    if (result.error) throw result.error;
-    const session = result.data?.session;
-    if (!session?.access_token || !session?.user) {
-      throw new Error("No active sign-in session was found. Please sign in again; your account and records are unchanged.");
+    const session = await getStoredAccountSession();
+    return { data: { session }, error: null };
+  } catch (storageError) {
+    // Preserve the SDK fallback for sessions held by Supabase's own adapter.
+    let timer;
+    try {
+      const result = await Promise.race([
+        (async () => (await ensureSupabaseClient()).auth.getSession())(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Session check timed out. Please sign in again.")), 8000); })
+      ]);
+      if (result.error) throw result.error;
+      if (result.data?.session?.access_token) return result;
+    } catch (sdkError) {
+      throw new Error(storageError?.message || sdkError?.message || "Your sign-in session could not be restored. Please sign in again.");
+    } finally {
+      clearTimeout(timer);
     }
-    return result;
-  } catch (sdkError) {
-    if (directRefreshError) {
-      const detail = String(directRefreshError?.message || "").slice(0, 180);
-      throw new Error("Your saved session could not be refreshed (" + detail + "). Please sign in again; your account and records are unchanged.");
-    }
-    throw sdkError;
+    throw storageError;
   }
 }
 
