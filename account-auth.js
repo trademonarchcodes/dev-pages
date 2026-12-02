@@ -1200,6 +1200,8 @@ async function loadPaymentHistoryInternal(user) {
   const totalPaid = $("billing-total-paid");
   const successfulCount = $("billing-success-count");
   const pendingCount = $("billing-pending-count");
+  const recordCount = $("billing-record-count");
+  const failedCount = $("billing-failed-count");
   const renderState = (title, description, retry = true) => {
     history.replaceChildren();
     const state = document.createElement("div");
@@ -1234,6 +1236,8 @@ async function loadPaymentHistoryInternal(user) {
   if (totalPaid) totalPaid.textContent = "₦0";
   if (successfulCount) successfulCount.textContent = "0";
   if (pendingCount) pendingCount.textContent = "0";
+  if (recordCount) recordCount.textContent = "0";
+  if (failedCount) failedCount.textContent = "0";
   if ($("member-total-paid")) $("member-total-paid").textContent = "₦0";
   if ($("member-payment-caption")) $("member-payment-caption").textContent = "0 successful · 0 pending";
 
@@ -1252,9 +1256,14 @@ async function loadPaymentHistoryInternal(user) {
     if (totalPaid) totalPaid.textContent = money(summary.total_paid_kobo);
     if (successfulCount) successfulCount.textContent = String(summary.successful_count ?? 0);
     if (pendingCount) pendingCount.textContent = String(summary.pending_count ?? 0);
+    if (recordCount) recordCount.textContent = String(summary.total_records ?? payments.length);
+    if (failedCount) failedCount.textContent = String(summary.failed_count ?? 0);
     if ($("member-total-paid")) $("member-total-paid").textContent = money(summary.total_paid_kobo);
     if ($("member-payment-caption")) $("member-payment-caption").textContent =
-      String(summary.successful_count ?? 0) + " real successful · " + String(summary.pending_count ?? 0) + " real pending" +
+      String(summary.total_records ?? payments.length) + " total records · " +
+      String(summary.successful_count ?? 0) + " successful · " +
+      String(summary.pending_count ?? 0) + " pending · " +
+      String(summary.failed_count ?? 0) + " failed/other" +
       (summary.demo_count ? " · " + summary.demo_count + " simulated test records" : "");
     history.replaceChildren();
     if (payload.demo_mode && payments.some(payment => payment.simulated)) {
@@ -1364,6 +1373,8 @@ async function loadPaymentHistoryInternal(user) {
     if (totalPaid) totalPaid.textContent = "Unavailable";
     if (successfulCount) successfulCount.textContent = "—";
     if (pendingCount) pendingCount.textContent = "—";
+    if (recordCount) recordCount.textContent = "—";
+    if (failedCount) failedCount.textContent = "—";
     if ($("member-total-paid")) $("member-total-paid").textContent = "Unavailable";
     if ($("member-payment-caption")) $("member-payment-caption").textContent = "Payment summary could not load";
     renderState("Payment history couldn't load", error.message || "Check your connection and try again.");
