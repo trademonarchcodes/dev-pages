@@ -670,9 +670,9 @@ async function loadDeveloperProfile(user) {
             }
             avatarUrl = supabaseBase + "/storage/v1/object/public/developer-avatars/" + objectPath;
           }
-          const saveResponse = await fetch(supabaseBase + "/rest/v1/developer_profiles?id=eq." + encodeURIComponent(user.id), {
-            method: "PATCH",
-            headers: { ...authHeaders, "Content-Type": "application/json", Prefer: "return=minimal" },
+          const saveResponse = await fetch("/api/developer-profile", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
               display_name: displayName, bio, website_url: website || null,
               show_credit: $("developer-show-credit").checked,
