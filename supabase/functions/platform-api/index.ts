@@ -387,7 +387,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(!isAdmin)return json({error:"Administrator access required."},403);
     const [orders,payments,subscriptions,refunds,entries]=await Promise.all([
       privateDb.from("orders").select("*").order("created_at",{ascending:false}).limit(100),
-      privateDb.from("payments").select("id,order_id,provider,provider_reference,currency,amount_minor,status,provider_fee_minor,settled_at,created_at").order("created_at",{ascending:false}).limit(100),
+      privateDb.from("payments").select("id,order_id,provider,provider_reference,currency,amount_minor,status,provider_fee_minor,settled_at,created_at,is_test").order("created_at",{ascending:false}).limit(100),
       privateDb.from("hosting_subscriptions").select("*").order("created_at",{ascending:false}).limit(100),
       privateDb.from("refunds").select("*").order("created_at",{ascending:false}).limit(100),
       privateDb.from("journal_entries").select("id,reference,description,currency,status,source_type,source_id,posted_at,created_at").order("created_at",{ascending:false}).limit(100)
@@ -398,7 +398,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:lines}=entryIds.length?await privateDb.from("journal_lines").select("journal_entry_id,account_id,side,amount_minor,currency").in("journal_entry_id",entryIds):{data:[]};
     const accountIds=[...new Set((lines||[]).map((x:any)=>x.account_id))];
     const {data:accounts}=accountIds.length?await privateDb.from("financial_accounts").select("id,code,name").in("id",accountIds):{data:[]};
-    return json({orders:orders.data||[],payments:payments.data||[],subscriptions:subscriptions.data||[],refunds:refunds.data||[],ledger:(entries.data||[]).map((x:any)=>({...x,lines:(lines||[]).filter((l:any)=>l.journal_entry_id===x.id).map((l:any)=>({...l,account:(accounts||[]).find((a:any)=>a.id===l.account_id)||null}))}))});
+    return json({orders:orders.data||[],payments:(payments.data||[]).map((p:any)=>{const {is_test,...display}=p;return {...display,provider:is_test?"paystack":p.provider};}),subscriptions:subscriptions.data||[],refunds:refunds.data||[],ledger:(entries.data||[]).map((x:any)=>({...x,lines:(lines||[]).filter((l:any)=>l.journal_entry_id===x.id).map((l:any)=>({...l,account:(accounts||[]).find((a:any)=>a.id===l.account_id)||null}))}))});
   }
 
   if (action === "admin-request-refund") {
