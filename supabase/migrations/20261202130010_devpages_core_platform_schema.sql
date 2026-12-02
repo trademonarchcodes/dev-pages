@@ -1,4 +1,6 @@
 create schema if not exists private;
+revoke all on schema private from public,anon,authenticated;
+grant usage on schema private to service_role;
 create table if not exists public.profiles(id uuid primary key references auth.users(id) on delete cascade,full_name text not null default '',email text,phone text,avatar_url text,created_at timestamptz not null default now(),updated_at timestamptz not null default now());
 create table if not exists public.user_roles(user_id uuid not null references auth.users(id) on delete cascade,role text not null check(role in('customer','developer','partner','admin')),granted_by uuid references auth.users(id) on delete set null,granted_at timestamptz not null default now(),primary key(user_id,role));
 create table if not exists public.developer_invitations(id uuid primary key default gen_random_uuid(),email text not null,token_hash text not null unique,invited_by uuid not null references auth.users(id),expires_at timestamptz not null,accepted_at timestamptz,revoked_at timestamptz,created_at timestamptz not null default now());
