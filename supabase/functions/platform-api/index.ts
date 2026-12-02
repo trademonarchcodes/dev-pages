@@ -217,7 +217,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   };
 
   const paystackSecret = Deno.env.get("PAYSTACK_SECRET_KEY") || "";
-  const enabledCurrencies = (Deno.env.get("PAYSTACK_ENABLED_CURRENCIES") || "NGN").split(",").map((v) => v.trim().toUpperCase()).filter((v) => ["NGN","USD"].includes(v));
+  const enabledCurrencies = (Deno.env.get("PAYSTACK_ENABLED_CURRENCIES") || "NGN,USD").split(",").map((v) => v.trim().toUpperCase()).filter((v) => ["NGN","USD"].includes(v));
   const paystackRequest = async (path: string, init: RequestInit = {}) => {
     if (!paystackSecret) throw new Error("Paystack is not configured on the server.");
     const response = await fetch("https://api.paystack.co" + path, {
