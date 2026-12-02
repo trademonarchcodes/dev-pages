@@ -23,23 +23,33 @@ function readSavedAccountSession() {
   return null;
 }
 async function getAccountSession() {
-  // Always ask Supabase for the current session so expired access tokens are
-  // refreshed before protected dashboard APIs are called. Reading an old
-  // token directly from localStorage can leave panels loading against a
-  // session that Supabase has already rotated.
-  let timer;
-  try {
-    const result = await Promise.race([
-      supabase.auth.getSession(),
+  // Read the session through Supabase Auth, never from a possibly stale
+  // localStorage snapshot. Explicitly refresh tokens close to expiry before
+  // calling protected dashboard APIs.
+  const withTimeout = (promise, message) => {
+    let timer;
+    return Promise.race([
+      promise,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Session check timed out. Please reload and sign in again.")), 8000);
+        timer = setTimeout(() => reject(new Error(message)), 8000);
       })
-    ]);
-    if (result.error) throw result.error;
-    return result;
-  } finally {
-    clearTimeout(timer);
+    ]).finally(() => clearTimeout(timer));
+  };
+  const result = await withTimeout(
+    supabase.auth.getSession(),
+    "Session check timed out. Please reload and sign in again."
+  );
+  if (result.error) throw result.error;
+  const session = result.data?.session;
+  if (session?.expires_at && session.expires_at * 1000 <= Date.now() + 60000) {
+    const refreshed = await withTimeout(
+      supabase.auth.refreshSession(),
+      "Session refresh timed out. Please sign in again."
+    );
+    if (refreshed.error) throw refreshed.error;
+    return refreshed;
   }
+  return result;
 }
 
 async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
