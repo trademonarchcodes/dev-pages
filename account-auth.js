@@ -452,32 +452,40 @@ if ($("account-name")) {
       $("account-email").textContent = user.email || "Email unavailable";
       $("account-status").textContent = user.email_confirmed_at ? "Email verified" : "Email confirmation pending";
 
-      // Optional partner lookup must never block the normal account dashboard.
-      try {
+      // Start all member-owned data panels immediately. The optional Partner
+      // Programme lookup is intentionally detached so a slow partner API can
+      // never prevent websites, payment history or domain orders from loading.
+      void loadDeveloperProfile(user);
+      void Promise.allSettled([
+        loadBillingStatus(user),
+        loadPaymentHistory(user),
+        loadMemberDomainOrders(user)
+      ]);
+
+      void (async () => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
-        let partnerData = null;
         try {
           const partnerResponse = await fetch("/api/partner", {
             headers: { Authorization: "Bearer " + session.access_token },
             cache: "no-store",
             signal: controller.signal
           });
-          if (partnerResponse.ok) partnerData = await partnerResponse.json();
+          if (!partnerResponse.ok) return;
+          const partnerData = await partnerResponse.json();
+          if (partnerData?.profile?.status !== "approved") return;
+          const activePartner = Boolean(
+            partnerData.profile.agreement_signed_at &&
+            (["paid", "waived"].includes(partnerData.profile.fee_status) ||
+              Number(partnerData.profile.admin_granted) === 1)
+          );
+          location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html");
+        } catch (partnerError) {
+          console.warn("Partner status check unavailable; dashboard remains available.", partnerError);
         } finally {
           clearTimeout(timeout);
         }
-        const activePartner = partnerData?.profile?.status === "approved" &&
-          partnerData.profile.agreement_signed_at &&
-          (["paid", "waived"].includes(partnerData.profile.fee_status) || Number(partnerData.profile.admin_granted) === 1);
-        if (partnerData?.profile?.status === "approved") {
-          location.replace(activePartner ? "/partner-dashboard.html" : "/partner-apply.html");
-          return;
-        }
-      } catch (partnerError) {
-        console.warn("Partner status check unavailable; continuing to account dashboard.", partnerError);
-      }
-
+      })();
       // Secondary account panels load independently; none can keep the
       // account identity or navigation in a permanent loading state.
       void loadDeveloperProfile(user);
