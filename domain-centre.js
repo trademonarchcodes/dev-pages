@@ -68,17 +68,79 @@ const markup=(id)=>{
  try{
  const {data:{session}}=await supabase.auth.getSession();
  if(!session)throw new Error("Sign in to view live registrar prices.");
- const response=await fetch("/api/domains/pricing",{headers:{Authorization:"Bearer "+session.access_token}});
- const data=await response.json();
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),12000);
+ let response,data;
+ try{
+  response=await fetch("/api/domains/pricing",{headers:{Authorization:"Bearer "+session.access_token},cache:"no-store",signal:controller.signal});
+  data=await response.json();
+ }finally{clearTimeout(timer);}
  if(!response.ok)throw new Error(data.error||"Could not refresh registrar prices.");
  Object.assign(livePrices,data.prices||{});
- }catch(error){["com","net","org","online","shop"].forEach(tld=>{const p=root.querySelector('[data-price="'+tld+'"]');if(p)p.textContent="Price unavailable";const n=root.querySelector('[data-renewal="'+tld+'"]');if(n)n.textContent=error.message;});}
+ root.querySelector("[data-retry-prices]")?.remove();
+ }catch(error){
+ ["com","net","org","online","shop"].forEach(tld=>{const p=root.querySelector('[data-price="'+tld+'"]');if(p)p.textContent="Price unavailable";const n=root.querySelector('[data-renewal="'+tld+'"]');if(n)n.textContent=error.name==="AbortError"?"Price request timed out.":error.message;});
+ let retry=root.querySelector("[data-retry-prices]");
+ if(!retry){
+  retry=document.createElement("button");retry.type="button";retry.className="dc-action";retry.dataset.retryPrices="1";retry.textContent="Retry live prices ↻";
+  root.querySelector(".dc-pricing-head")?.append(retry);
+ }
+ retry.disabled=false;
+ retry.onclick=async()=>{retry.disabled=true;retry.textContent="Refreshing…";await refreshPrices();if(retry.isConnected){retry.disabled=false;retry.textContent="Retry live prices ↻";}};
+ }
  renderPrices();
  };
  root.querySelectorAll("[data-currency]").forEach(b=>b.addEventListener("click",()=>{currency=b.dataset.currency;renderPrices();}));
  renderPrices();
  refreshPrices();
- const loadOrders=async()=>{const box=root.querySelector(".dc-order-list");try{const {data:{session}}=await supabase.auth.getSession();if(!session){box.textContent="Sign in to view your domain orders.";return;}const response=await fetch("/api/domain-orders/list",{headers:{Authorization:"Bearer "+session.access_token}});const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not load orders.");if(!data.orders.length){box.textContent="No custom domain orders yet.";return;}box.innerHTML=data.orders.map(o=>{const row=document.createElement("div");return '<div class="dc-result"><div><b>'+String(o.domain_name).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))+'</b><small>Order placed '+new Date(String(o.created_at||"").replace(" ","T")+"Z").toLocaleDateString()+' · DNS: '+String(o.dns_status||"not started").replace(/_/g," ")+'</small></div><span class="dc-status '+(o.registration_status==="registered"?"dc-yes":o.registration_status==="failed"?"dc-no":"dc-pending")+'">'+(o.registration_status==="registered"?"REGISTERED":["provider_processing","setup_submitted"].includes(o.registration_status)?"REGISTRAR PROCESSING":o.registration_status==="failed"?"NEEDS ATTENTION":o.status==="paid"?"PAYMENT CONFIRMED":"AWAITING PAYMENT")+'</span></div>';}).join("");}catch(err){box.textContent=err.message;}};
+ const loadOrders=async()=>{
+  const box=root.querySelector(".dc-order-list");
+  box.replaceChildren();
+  const loading=document.createElement("small");
+  loading.style.color="#91a9c4";
+  loading.textContent="Loading your domain orders…";
+  box.append(loading);
+  try{
+   const {data:{session}}=await supabase.auth.getSession();
+   if(!session){box.textContent="Sign in to view your domain orders.";return;}
+   const controller=new AbortController();
+   const timer=setTimeout(()=>controller.abort(),12000);
+   let response,data;
+   try{
+    response=await fetch("/api/domain-orders/list",{headers:{Authorization:"Bearer "+session.access_token},cache:"no-store",signal:controller.signal});
+    data=await response.json();
+   }finally{clearTimeout(timer);}
+   if(!response.ok)throw new Error(data.error||"Could not load orders.");
+   const orders=Array.isArray(data.orders)?data.orders:[];
+   if(!orders.length){box.textContent="No custom domain orders yet.";return;}
+   box.replaceChildren();
+   for(const order of orders){
+    const row=document.createElement("div");row.className="dc-result";
+    const info=document.createElement("div");
+    const name=document.createElement("b");name.textContent=order.domain_name||"Domain order";
+    const meta=document.createElement("small");
+    const created=order.created_at?new Date(String(order.created_at).replace(" ","T")+"Z"):null;
+    meta.textContent="Order placed "+(created&&!Number.isNaN(created.getTime())?created.toLocaleDateString():"date unavailable")+" · DNS: "+String(order.dns_status||"not started").replace(/_/g," ");
+    info.append(name,meta);
+    const status=document.createElement("span");
+    const registration=order.registration_status||"not_started";
+    const isRegistered=registration==="registered";
+    const isFailed=registration==="failed";
+    status.className="dc-status "+(isRegistered?"dc-yes":isFailed?"dc-no":"dc-pending");
+    status.textContent=isRegistered?"REGISTERED":["provider_processing","setup_submitted","processing"].includes(registration)?"REGISTRAR PROCESSING":isFailed?"NEEDS ATTENTION":order.status==="paid"?"PAYMENT CONFIRMED":"AWAITING PAYMENT";
+    row.append(info,status);box.append(row);
+   }
+  }catch(error){
+   box.replaceChildren();
+   const message=document.createElement("small");
+   message.style.color="#ffabb6";
+   message.textContent=error.name==="AbortError"?"Loading domain orders timed out. Check your connection and retry.":(error.message||"Could not load domain orders.");
+   const retry=document.createElement("button");
+   retry.type="button";retry.className="dc-action";retry.textContent="Retry loading orders ↻";
+   retry.addEventListener("click",()=>loadOrders());
+   box.append(message,retry);
+  }
+ };
  loadOrders();
  form.addEventListener("submit",async e=>{e.preventDefault();const name=nameInput.value.trim().toLowerCase().replace(/\.(pages\.dev|com\.ng|com|net|org|online|shop|io)$/,"");const tlds=[...root.querySelectorAll(".dc-option input:checked")].map(x=>x.value);if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)||!tlds.length){results.innerHTML='<p class="dc-error">Enter a valid name and select at least one extension.</p>';return;}search.disabled=true;search.textContent="Checking…";results.textContent="Checking selected extensions…";selected.hidden=true;
  try{const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Please sign in again.");const response=await fetch("/api/domains/availability",{method:"POST",headers:{Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},body:JSON.stringify({name,tlds})});const data=await response.json();if(!response.ok)throw new Error(data.error||"Availability check failed.");

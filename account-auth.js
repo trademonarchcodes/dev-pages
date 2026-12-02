@@ -23,31 +23,51 @@ function readSavedAccountSession() {
   return null;
 }
 async function getAccountSession() {
-  // Read the session through Supabase Auth, never from a possibly stale
-  // localStorage snapshot. Explicitly refresh tokens close to expiry before
-  // calling protected dashboard APIs.
   const withTimeout = (promise, message) => {
     let timer;
     return Promise.race([
       promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), 8000);
-      })
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), 8000); })
     ]).finally(() => clearTimeout(timer));
   };
-  const result = await withTimeout(
-    supabase.auth.getSession(),
-    "Session check timed out. Please reload and sign in again."
-  );
-  if (result.error) throw result.error;
-  const session = result.data?.session;
-  if (session?.expires_at && session.expires_at * 1000 <= Date.now() + 60000) {
-    const refreshed = await withTimeout(
-      supabase.auth.refreshSession(),
-      "Session refresh timed out. Please sign in again."
+  const saved = readSavedAccountSession();
+  const savedIsUsable = Boolean(saved?.access_token &&
+    (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 30000));
+  // Use a valid persisted JWT immediately; the protected API verifies it on
+  // every request. Only ask the SDK to refresh when the token is near expiry.
+  if (savedIsUsable && (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 60000)) {
+    return { data: { session: saved }, error: null };
+  }
+  let result;
+  try {
+    result = await withTimeout(
+      supabase.auth.getSession(),
+      "Session check timed out. Please reload and sign in again."
     );
-    if (refreshed.error) throw refreshed.error;
-    return refreshed;
+  } catch (error) {
+    // A valid persisted session can still authenticate server-side APIs when
+    // the browser SDK's storage lock or network lookup stalls.
+    if (savedIsUsable) return { data: { session: saved }, error: null };
+    throw error;
+  }
+  if (result.error) {
+    if (savedIsUsable) return { data: { session: saved }, error: null };
+    throw result.error;
+  }
+  const session = result.data?.session;
+  if (!session && savedIsUsable) return { data: { session: saved }, error: null };
+  if (session?.expires_at && session.expires_at * 1000 <= Date.now() + 60000) {
+    try {
+      const refreshed = await withTimeout(
+        supabase.auth.refreshSession(),
+        "Session refresh timed out. Please sign in again."
+      );
+      if (refreshed.error) throw refreshed.error;
+      return refreshed;
+    } catch (error) {
+      if (savedIsUsable) return { data: { session: saved }, error: null };
+      throw error;
+    }
   }
   return result;
 }
@@ -380,13 +400,7 @@ if ($("account-name")) {
   try {
     // Read the persisted browser session first so the account UI never waits
     // for a network round-trip to Supabase Auth just to display basic details.
-    let sessionTimer;
-    const sessionResult = await Promise.race([
-      supabase.auth.getSession(),
-      new Promise((_, reject) => {
-        sessionTimer = setTimeout(() => reject(new Error("Timed out reading your saved sign-in session.")), 8000);
-      })
-    ]).finally(() => clearTimeout(sessionTimer));
+    const sessionResult = await getAccountSession();
 
     const session = sessionResult.data?.session;
     const user = session?.user;
@@ -478,6 +492,7 @@ async function loadDeveloperProfile(user) {
     }
     const profile = Array.isArray(profileRows) ? profileRows[0] : null;
     if (!profile) throw new Error("No developer profile exists for this account yet. Please contact DEVPAGES support so it can be created safely.");
+    $("developer-profile-retry")?.remove();
 
     $("developer-display-name").value = profile.display_name || "";
     $("developer-bio").value = profile.bio || "";
@@ -629,6 +644,28 @@ async function loadDeveloperProfile(user) {
       profileLink.removeAttribute("href");
     }
     if (note) { note.textContent = message; note.style.color = "#ff8b94"; }
+    let retry = $("developer-profile-retry");
+    if (!retry && note) {
+      retry = document.createElement("button");
+      retry.id = "developer-profile-retry";
+      retry.type = "button";
+      retry.className = "auth-submit";
+      retry.style.marginTop = "12px";
+      note.insertAdjacentElement("afterend", retry);
+    }
+    if (retry) {
+      retry.disabled = false;
+      retry.textContent = "Retry loading profile ↻";
+      retry.onclick = async () => {
+        retry.disabled = true;
+        retry.textContent = "Loading profile…";
+        await loadDeveloperProfile(user);
+        if (retry.isConnected) {
+          retry.disabled = false;
+          retry.textContent = "Retry loading profile ↻";
+        }
+      };
+    }
     console.error("DEVPAGES developer profile load failed:", error);
   }
 }
@@ -688,16 +725,27 @@ async function loadBillingStatus(user) {
     if (dashNote) dashNote.hidden = false;
     if (authMessage) authMessage.hidden = false;
     const hasWebsiteHistory = Array.isArray(payload.domains) && payload.domains.length > 0;
+    const memberDomains = Array.isArray(payload.domains) ? payload.domains : [];
+    const liveMemberDomains = memberDomains.filter(domain => !domain.deleted_at);
+    const activeMemberDomains = liveMemberDomains.filter(domain => domain.status === "active");
+    if ($("member-website-count")) $("member-website-count").textContent = String(liveMemberDomains.length);
+    if ($("member-website-caption")) $("member-website-caption").textContent = liveMemberDomains.length
+      ? activeMemberDomains.length + " active · " + liveMemberDomains.length + " total"
+      : "No website records yet";
+    if ($("member-active-website-count")) $("member-active-website-count").textContent = String(activeMemberDomains.length);
+    if ($("member-custom-domain-count")) $("member-custom-domain-count").textContent = String(payload.domain_order_summary?.total_count ?? 0);
+    if ($("member-custom-domain-caption")) $("member-custom-domain-caption").textContent = Number(payload.domain_order_summary?.registered_count || 0) + " registered";
     const websitesEmpty = $("websites-empty-state");
     if (websitesEmpty) {
       // Hosting health controls live management actions, not access to a
       // customer's saved website history. Never hide historical records just
       // because the Cloudflare connection is temporarily unavailable.
-      websitesEmpty.hidden = hostingReady || hasWebsiteHistory;
+      // Keep a useful empty state for a new member even when hosting is ready.
+      websitesEmpty.hidden = hasWebsiteHistory;
       const copy = websitesEmpty.querySelector("p");
-      if (copy) copy.textContent = !hostingReady
-        ? "Your saved website history is shown here when available. Live hosting actions are waiting for the Cloudflare connection."
-        : "Your website projects will appear here.";
+      if (copy) copy.textContent = hostingReady
+        ? "No websites yet. Create your first DEVPAGES hosting address using the form above; your website will appear here once created."
+        : "No website records are available yet. Live hosting actions are waiting for the Cloudflare connection.";
       let retry = websitesEmpty.querySelector("[data-retry-hosting]");
       if (!hostingReady && !retry) {
         retry = document.createElement("button");
@@ -1106,6 +1154,8 @@ async function loadPaymentHistory(user) {
   if (totalPaid) totalPaid.textContent = "—";
   if (successfulCount) successfulCount.textContent = "—";
   if (pendingCount) pendingCount.textContent = "—";
+  if ($("member-total-paid")) $("member-total-paid").textContent = "—";
+  if ($("member-payment-caption")) $("member-payment-caption").textContent = "Loading transactions…";
 
   try {
     const { data: sessionData, error: sessionError } = await getAccountSession();
@@ -1122,6 +1172,9 @@ async function loadPaymentHistory(user) {
     if (totalPaid) totalPaid.textContent = money(summary.total_paid_kobo);
     if (successfulCount) successfulCount.textContent = String(summary.successful_count ?? 0);
     if (pendingCount) pendingCount.textContent = String(summary.pending_count ?? 0);
+    if ($("member-total-paid")) $("member-total-paid").textContent = money(summary.total_paid_kobo);
+    if ($("member-payment-caption")) $("member-payment-caption").textContent =
+      String(summary.successful_count ?? 0) + " successful · " + String(summary.pending_count ?? 0) + " pending";
     history.replaceChildren();
 
     if (!payments.length) {
@@ -1150,7 +1203,9 @@ async function loadPaymentHistory(user) {
       const main = document.createElement("div");
       main.className = "payment-history-main";
       const title = document.createElement("strong");
-      title.textContent = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" : (payment.purpose || "Hosting payment").replace(/[_-]+/g, " ");
+      title.textContent = payment.purpose === "setup" ? "Website setup" : payment.purpose === "renewal" ? "Hosting renewal" :
+        payment.purpose === "domain_registration" ? "Domain registration · " + (payment.domain_name || "Custom domain") :
+        (payment.purpose || "Hosting payment").replace(/[_-]+/g, " ");
       const meta = document.createElement("small");
       const date = new Date(payment.paid_at || payment.created_at);
       meta.textContent = (Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString("en-NG", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}));
@@ -1211,6 +1266,8 @@ async function loadPaymentHistory(user) {
       history.append(row);
     }
   } catch (error) {
+    if ($("member-total-paid")) $("member-total-paid").textContent = "Unavailable";
+    if ($("member-payment-caption")) $("member-payment-caption").textContent = "Payment summary could not load";
     renderState("Payment history couldn't load", error.message || "Check your connection and try again.");
   }
 }
@@ -1219,10 +1276,16 @@ $("refresh-payment-history")?.addEventListener("click", async event => {
   const button = event.currentTarget;
   button.disabled = true;
   button.textContent = "↻ Refreshing…";
-  const { data } = await supabase.auth.getUser();
-  if (data.user) await loadPaymentHistory(data.user);
-  button.disabled = false;
-  button.textContent = "↻ Refresh";
+  try {
+    const { data } = await getAccountSession();
+    if (!data.session?.user) throw new Error("Your session has expired. Please sign in again.");
+    await loadPaymentHistory(data.session.user);
+  } catch (error) {
+    showMessage(error.message || "Could not refresh payment history.", "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "↻ Refresh";
+  }
 });
 
 const domainForm = $("domain-create-form");
