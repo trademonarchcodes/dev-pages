@@ -1,4 +1,5 @@
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN";
 const PROMO_START = "2026-11-27T23:00:00.000Z";
 const PROMO_END = "2027-01-15T23:00:00.000Z";
 const PROMO_ACCESS_END = "2027-01-15T23:00:00.000Z";
@@ -7,10 +8,12 @@ export async function onRequestGet({ request, env }) {
   if (origin && origin !== new URL(request.url).origin) return json({ error: "Request origin rejected." }, 403);
   const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return json({ error: "Please sign in." }, 401);
-  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY || !env.DB) return json({ error: "Billing service is not configured." }, 503);
+  if (!env.DB) return json({ error: "Billing database is not configured." }, 503);
+  const supabaseUrl = env.SUPABASE_URL || "${url}";
+  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
   try {
-    const auth = await fetch(env.SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/user", {
-      headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: "Bearer " + token }
+    const auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
+      headers: { apikey: publishableKey, Authorization: "Bearer " + token }
     });
     if (!auth.ok) return json({ error: "Session expired. Please sign in again." }, 401);
     const user = await auth.json();
