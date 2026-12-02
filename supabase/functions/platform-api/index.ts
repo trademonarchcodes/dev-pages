@@ -83,7 +83,8 @@ const base64Bytes = (bytes: Uint8Array) => {
   for (let i = 0; i < bytes.length; i += 0x6000) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x6000, bytes.length)));
   return btoa(binary);
 };
-\nconst handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
+
+const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const userId = ctx.userClaims?.sub;
   const email = String(ctx.userClaims?.email || "").toLowerCase();
