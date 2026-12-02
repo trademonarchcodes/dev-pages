@@ -762,6 +762,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, project: data });
   }
 
+  if (action === "admin-list-projects") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const { data, error } = await db.from("website_projects")
+      .select("id,owner_id,name,slug,status,source_type,pages_url,created_at")
+      .order("created_at", { ascending: false }).limit(250);
+    if (error) return json({ error: error.message }, 500);
+    return json({ projects: data || [] });
+  }
+
   if (action === "admin-transfer-project") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
     const projectId = String(input.project_id || "");
