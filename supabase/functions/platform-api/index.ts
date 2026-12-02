@@ -457,6 +457,27 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }
   }
 
+  if (action === "github-project-repository") {
+    const projectId = String(input.project_id || "");
+    const { data: project } = await db.from("website_projects").select("id,owner_id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (!project) return json({ error: "Project not found or access denied" }, 404);
+    const { data, error } = await privateDb.from("project_repositories")
+      .select("repository_full_name,branch_name").eq("project_id", projectId).maybeSingle();
+    if (error || !data) return json({ error: error?.message || "No GitHub repository is linked to this project" }, 404);
+    return json({ repository_full_name: data.repository_full_name, branch: data.branch_name });
+  }
+
+  if (action === "github-disconnect") {
+    const { data: connection, error } = await privateDb.from("github_connections").select("id").eq("user_id", userId).maybeSingle();
+    if (error) return json({ error: error.message }, 500);
+    if (!connection) return json({ ok: true, connected: false });
+    await privateDb.from("project_repositories").update({ connection_id: null }).eq("connection_id", connection.id);
+    const { error: deleteError } = await privateDb.from("github_connections").delete().eq("id", connection.id).eq("user_id", userId);
+    if (deleteError) return json({ error: deleteError.message }, 500);
+    await audit("github.account_disconnected", "github_connection", connection.id);
+    return json({ ok: true, connected: false });
+  }
+
   if (action === "github-import-repository") {
     const projectId = String(input.project_id || "");
     const fullName = String(input.repository_full_name || "");
