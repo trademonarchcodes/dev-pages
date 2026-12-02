@@ -534,6 +534,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       .insert({ project_id: projectId, status: "uploading", started_at: new Date().toISOString() })
       .select("id").single();
     if (deploymentError || !deployment) return json({ error: deploymentError?.message || "Could not start deployment" }, 500);
+    await db.from("website_projects").update({ status: "deploying" }).eq("id", projectId).eq("owner_id", userId);
 
     const cf = async (path: string, method: string, body?: unknown) => {
       const response = await fetch("https://api.cloudflare.com/client/v4" + path, {
@@ -606,6 +607,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         completed_at: new Date().toISOString(), error_summary: null
       }).eq("id", deployment.id);
       await privateDb.from("website_uploads").update({ status: "deployed" }).eq("id", upload.id);
+      await db.from("website_projects").update({ status: "ready" }).eq("id", projectId).eq("owner_id", userId);
       await audit("website.deployed", "website_project", projectId, { deployment_id: deployment.id, pages_url: pagesUrl });
       return json({ ok: true, deployment_id: deployment.id, pages_url: pagesUrl, deployment_url: deploymentUrl, files: files.length });
     } catch (error) {
@@ -614,6 +616,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         status: "failed", error_summary: message.slice(0, 1000), completed_at: new Date().toISOString()
       }).eq("id", deployment.id);
       await privateDb.from("deployment_logs").insert({ deployment_id: deployment.id, severity: "error", message: message.slice(0, 1000) });
+      await db.from("website_projects").update({ status: "failed" }).eq("id", projectId).eq("owner_id", userId);
       return json({ error: message }, 502);
     }
   }
