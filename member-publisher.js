@@ -178,7 +178,7 @@ async function publishZip(domain, button, input) {
 }
 
 function attachPublisher(card) {
-  if (card.dataset.publisherAttached === "1" || !card.dataset.domainId) return;
+  if (card.dataset.publisherAttached === "1" || !card.dataset.domainId || card.dataset.domainDeleted === "1") return;
   card.dataset.publisherAttached = "1";
   const domain = { id: card.dataset.domainId, status: card.dataset.domainStatus };
   const wrap = document.createElement("div");
@@ -190,11 +190,15 @@ function attachPublisher(card) {
   input.hidden = true;
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "↑ Upload ZIP & publish website";
   button.className = "auth-submit";
   button.style.cssText = "width:100%;margin:0";
-  button.addEventListener("click", () => input.click());
-  input.addEventListener("change", () => publishZip(domain, button, input));
+  const canPublish = ["active","provisioning"].includes(domain.status);
+  button.textContent = canPublish ? "↑ Upload ZIP & publish website" : "Complete setup before publishing";
+  button.disabled = !canPublish;
+  if (canPublish) {
+    button.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => publishZip(domain, button, input));
+  }
   wrap.append(button, input);
   card.append(wrap);
 }
