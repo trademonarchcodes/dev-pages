@@ -33,6 +33,6 @@ Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` belong in the brows
 - Customer support through WhatsApp and email.
 
 ## Current state
-See [implementation status](docs/IMPLEMENTATION_STATUS.md) and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phase 1 core identity, database permissions, account recovery, profiles, role switching and the guarded administrator bootstrap are implemented. Later phases are still in progress.
+See [implementation status](docs/IMPLEMENTATION_STATUS.md) and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phases 1 and 2 implementation is complete: core identity and roles, website projects, ZIP/GitHub source workflows, Cloudflare Pages deployments, deployment history and custom-domain management. Provider credentials must be configured before live customer operations; full integrated acceptance testing remains scheduled for Phase 5.
 
 The `main` branch is the working implementation branch. The connected Cloudflare Pages project is configured for automatic production builds from `main`, so commits can trigger that integration. Do not treat this as a separate manual release. Customer site deployments, Hostinger registrations and live payments are not initiated by code changes.
