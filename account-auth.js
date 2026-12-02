@@ -776,6 +776,19 @@ async function loadBillingStatus(user) {
       countdown.style.cssText = "display:block;width:100%;margin:13px 0 8px;padding:13px 12px;border:1px solid #3b506b;border-radius:12px;background:#263447;color:#fff;font:700 14px 'Space Grotesk',sans-serif;text-align:center;letter-spacing:.2px;box-shadow:inset 0 1px 0 #ffffff12;opacity:1;cursor:default";
       card.append(heading,cloudLine,status);
 
+      // Keep deleted projects visible as account history, but never offer
+      // live-site actions for a project that has already been removed.
+      if (domain.deleted_at) {
+        status.textContent = "Status: Deleted";
+        status.style.color = "#ff9aa5";
+        const deletedNote = document.createElement("p");
+        deletedNote.textContent = "Removed from DEVPAGES on " + new Date(domain.deleted_at).toLocaleDateString();
+        deletedNote.style.cssText = "margin:10px 0 2px;color:#9aaac0;font-size:13px";
+        card.append(deletedNote);
+        list.append(card);
+        continue;
+      }
+
       const siteActions = document.createElement("div");
       siteActions.style.cssText = "display:flex;gap:9px;flex-wrap:wrap;margin:12px 0 4px";
       const copyDomain = document.createElement("button");
