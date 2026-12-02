@@ -10,7 +10,6 @@
 <button type="button" class="workspace-nav-item" data-dashboard-page="domains"><span>⌕</span><b>Domain Centre</b></button>
 <button type="button" class="workspace-nav-item" data-dashboard-page="profile"><span>◉</span><b>Developer profile</b></button>
 <button type="button" class="workspace-nav-item" data-dashboard-page="billing"><span>↗</span><b>Billing & payments</b></button>
-<button type="button" class="workspace-nav-item" data-dashboard-page="partner"><span>♧</span><b>Partner programme</b></button>
 </nav>
 <div class="workspace-sidebar-bottom"><div class="workspace-help"><span class="workspace-help-dot"></span><div><strong>DEVPAGES hosting</strong><small>Managed workspace</small></div></div><button id="signout-button" class="workspace-signout" type="button">↗ &nbsp; Sign out</button></div>
 </aside>
@@ -73,26 +72,5 @@
     <div id="payment-history" class="payment-history-list" aria-live="polite"><div class="billing-state"><strong>No payments yet</strong><p>Your payment history will appear here after your first transaction.</p></div></div>
   </section>
 </section>
-<section class="dashboard-view" data-dashboard-view="partner" id="partner-programme-view">
-<div class="workspace-page-heading"><div><div class="auth-kicker">DEVPAGES PARTNER NETWORK</div><h1>Partner Developer<span>.</span></h1><p>Access verified business opportunities, build client relationships and grow with DEVPAGES.</p></div></div>
-<div class="dash-card" id="partner-application-card" style="margin-top:18px">
-<small>PARTNER MEMBERSHIP</small><h2>Apply to become a Partner Developer</h2>
-<p>Apply using your existing DEVPAGES account. The one-time application fee is $10 unless you have a valid personal invitation that waives it. All applications require a signed agreement and administrator approval.</p>
-<div id="partner-eligibility-notice" hidden style="margin:14px 0;padding:14px;border:1px solid #3a506d;border-radius:12px;background:#0b1422;color:#aebfd5;line-height:1.6">The $10 application fee is waived only for applicants using a valid personal invitation link.</div>
-<form id="partner-application-form" style="display:grid;gap:12px;margin-top:18px">
-<label class="developer-form-field">PORTFOLIO WEBSITE <span>(OPTIONAL)</span><input id="partner-portfolio-hostname" type="url" maxlength="300" placeholder="https://yourportfolio.com"><small class="developer-field-hint">You can add a portfolio hosted anywhere, or leave this blank and add one later. DEVPAGES hosting is not required to apply.</small></label>
-<label class="developer-form-field">INVITATION CODE <span>(OPTIONAL)</span><input id="partner-invite-code" placeholder="Enter your personal invitation code"></label>
-<div id="partner-agreement-state" style="padding:14px;border:1px solid #304563;border-radius:12px;background:#0b1422;color:#c7d7eb;font-size:13px;line-height:1.6">Before applying, <a href="/partner-agreement.html" style="color:#8bbaff" target="_blank" rel="noopener">read and sign the Partner Developer Agreement</a>. Your signed copy will be saved to your account.</div>
-<button class="auth-submit" type="submit">Continue with application →</button>
-<p id="partner-application-message" class="field-hint" role="status"></p>
-</form>
-</div>
-<div class="dash-card" id="partner-status-card" hidden style="margin-top:18px"></div>
-<div class="dash-card" id="partner-portfolio-gate" hidden style="margin-top:18px"><small>PORTFOLIO REQUIRED</small><h2>Add your portfolio to unlock client leads</h2><p>Applications can be submitted without a portfolio, but an approved Partner Developer must provide a working portfolio website before viewing or contacting business leads. Your website can be hosted anywhere; DEVPAGES hosting is not required.</p><form id="partner-portfolio-form" style="display:grid;gap:12px"><label class="developer-form-field">PORTFOLIO WEBSITE<input id="partner-portfolio-url" type="url" maxlength="300" required placeholder="https://yourportfolio.com"></label><button class="auth-submit" type="submit">Save portfolio & unlock leads →</button><p id="partner-portfolio-message" role="status"></p></form></div>
-<div id="partner-workspace" hidden style="margin-top:18px">
-<div class="dash-grid" style="margin-bottom:16px"><article class="dash-card"><small>AVAILABLE OPPORTUNITIES</small><h2 id="partner-available-count">—</h2><p>Leads waiting to be claimed.</p></article><article class="dash-card"><small>MY CLAIMED LEADS</small><h2 id="partner-mine-count">—</h2><p>Your exclusive client opportunities.</p></article><article class="dash-card"><small>PERFORMANCE</small><h2 id="partner-projects-won">0 projects won</h2><p id="partner-performance">Claims, reports and active DEVPAGES-hosted websites.</p></article></div>
-<div class="dash-card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><small>BUSINESS OPPORTUNITIES</small><h2>Available leads</h2></div><button type="button" class="developer-copy-link" id="partner-refresh">↻ Refresh</button></div><div id="partner-available-leads" style="display:grid;gap:12px;margin-top:16px"></div></div>
-<div class="dash-card" style="margin-top:16px"><small>YOUR PIPELINE</small><h2>My leads & reporting</h2><div id="partner-my-leads" style="display:grid;gap:12px;margin-top:16px"></div></div>
-<div class="dash-card" style="margin-top:16px"><small>ACCOUNTABILITY</small><h2>Lead activity</h2><div id="partner-activity" style="display:grid;gap:8px;margin-top:14px"></div></div><div class="dash-card" style="margin-top:16px"><small>UPDATES</small><h2>Notifications</h2><div id="partner-notifications" style="display:grid;gap:8px;margin-top:14px"></div></div>
-</div></section></div></div></main>
-<script src="/account-controls.js?v=single-dashboard-controller-20261202-2"></script><script type="module" src="/account-auth.js?v=dashboard-startup-and-test-payments-20261202-2"></script><script type="module" src="/member-publisher.js?v=20261202-3"></script><script type="module" src="/partner-dashboard.js?v=20261202-2"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
+</div></div></main>
+<script src="/account-controls.js?v=single-dashboard-controller-20261202-2"></script><script type="module" src="/account-auth.js?v=workspace-without-partner-program-20261202-1"></script><script type="module" src="/member-publisher.js?v=20261202-3"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
