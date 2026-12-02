@@ -56,11 +56,12 @@ export async function onRequestPost({ request, env }) {
         let price = { type: "quote", note: "Live registrar price unavailable; contact DEVPAGES for a quote." };
         try { price = await fetchHostingerDomainPrice(env, tld); }
         catch (error) { price.note = error.message; }
-        results.push({ tld, domain: name + "." + tld, available, premium, price, checked: Boolean(item) });
+        const { supplier_first_year_usd, supplier_renewal_usd, markup_ngn, ...customerPrice } = price;
+        results.push({ tld, domain: name + "." + tld, available, premium, price: customerPrice, checked: Boolean(item) });
       }
       if (!items.length) return json({ error: "The registrar returned an unexpected availability response. Please try again." }, 502);
     }
-    return json({ name, results, markup_ngn: 5000, exchange_rate: 1500 });
+    return json({ name, results, exchange_rate: 1500 });
   } catch (error) {
     return json({ error: error.message || "Could not check domain availability." }, 400);
   }
