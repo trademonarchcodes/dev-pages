@@ -173,9 +173,35 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   let input: Record<string, unknown>;
   try { input = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
-  const action = String(input.action || "");
+  const action = String(input.action || "").slice(0, 100);
   const db = ctx.supabaseAdmin;
   const privateDb = db.schema("private");
+
+  // Database-backed, atomic rate limits apply across Edge Function instances.
+  // The global bucket prevents action-name rotation; the action bucket limits
+  // repeated expensive operations. No client IP or personal data is stored.
+  const rateAction = action.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "unknown";
+  const rateChecks = await Promise.all([
+    privateDb.rpc("consume_api_rate_limit", {
+      p_bucket_key: "user:" + userId + ":global",
+      p_limit: 180,
+      p_window_seconds: 60
+    }),
+    privateDb.rpc("consume_api_rate_limit", {
+      p_bucket_key: "user:" + userId + ":action:" + rateAction,
+      p_limit: 40,
+      p_window_seconds: 60
+    })
+  ]);
+  if (rateChecks.some((check: any) => check.error)) {
+    return json({ error: "Request protection is temporarily unavailable. Please try again shortly." }, 503);
+  }
+  if (rateChecks.some((check: any) => check.data !== true)) {
+    return new Response(JSON.stringify({ error: "Too many requests. Please wait a minute and try again." }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" }
+    });
+  }
 
   const rolesResult = await db.from("user_roles").select("role").eq("user_id", userId);
   if (rolesResult.error) return json({ error: "Could not verify account permissions" }, 500);
