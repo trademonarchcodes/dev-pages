@@ -677,6 +677,15 @@ function loadBillingStatus(user) {
   billingStatusInFlight = loadBillingStatusInternal(user).finally(() => { billingStatusInFlight = null; });
   return billingStatusInFlight;
 }
+
+window.addEventListener("devpages:website-published", async () => {
+  try {
+    const { data } = await getAccountSession();
+    if (data.session?.user) await loadBillingStatus(data.session.user);
+  } catch (error) {
+    showMessage(error.message || "Website published, but dashboard statistics could not refresh. Tap Retry loading websites.", "error");
+  }
+});
 async function loadBillingStatusInternal(user) {
   const summary = $("billing-summary");
   const list = $("domain-list");
@@ -973,8 +982,8 @@ async function loadBillingStatusInternal(user) {
         reconnect.disabled = true;
         reconnect.textContent = "Reconnecting…";
         try {
-          const session = await supabase.auth.getSession();
-          const accessToken = session.data.session?.access_token;
+          const { data: sessionData } = await getAccountSession();
+          const accessToken = sessionData.session?.access_token;
           const response = await fetch("/api/hosting/reconnect", {
             method: "POST",
             headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
@@ -1007,8 +1016,8 @@ async function loadBillingStatusInternal(user) {
         deleteDomain.disabled = true;
         deleteDomain.textContent = "Deleting…";
         try {
-          const session = await supabase.auth.getSession();
-          const accessToken = session.data.session?.access_token;
+          const { data: sessionData } = await getAccountSession();
+          const accessToken = sessionData.session?.access_token;
           const response = await fetch("/api/domains/delete", {
             method: "POST",
             headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
@@ -1391,7 +1400,7 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
   const name = enteredName.endsWith(".pages.dev") ? enteredName.slice(0, -".pages.dev".length) : enteredName;
   setBusy(button,true,"Creating domain…");
   try {
-    const {data:sessionData}=await supabase.auth.getSession();
+    const {data:sessionData}=await getAccountSession();
     const response=await fetch("/api/domains/create",{method:"POST",headers:{Authorization:"Bearer "+sessionData.session.access_token,"Content-Type":"application/json"},body:JSON.stringify({name})});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||"Could not create domain.");
@@ -1407,8 +1416,7 @@ if (domainForm) domainForm.addEventListener("submit", async (event) => {
         const removed=await removal.json();
         if(!removal.ok) throw new Error("No payment was taken, but DEVPAGES could not cancel the alternate address. You can remove it from your dashboard. " + (removed.error||""));
         showMessage("No payment was taken. The alternate address was cancelled. You can choose another name.");
-        const {data:currentUser}=await supabase.auth.getUser();
-        await loadBillingStatus(currentUser.user);
+        await loadBillingStatus(sessionData.session.user);
         return;
       }
       showMessage("Address confirmed: " + result.domain.hostname + ". Continue with setup.");
