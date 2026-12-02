@@ -173,6 +173,11 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "accept-developer-invitation") {
     const token = String(input.token || "");
     if (!token || !email) return json({ error: "Invitation token and verified account email are required" }, 400);
+    const { data: invitationAuth, error: invitationAuthError } = await db.auth.admin.getUserById(userId);
+    if (invitationAuthError || !invitationAuth?.user?.email_confirmed_at ||
+        String(invitationAuth.user.email || "").toLowerCase() !== email) {
+      return json({ error: "Verify the invited email address before accepting this invitation" }, 403);
+    }
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
     const tokenHash = Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
     const { data: invite, error } = await privateDb.from("developer_invitations").select("*").eq("token_hash",tokenHash).eq("email",email).is("accepted_at",null).is("revoked_at",null).gt("expires_at",new Date().toISOString()).maybeSingle();
