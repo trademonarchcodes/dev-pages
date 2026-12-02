@@ -15,16 +15,17 @@ Phase 5 implementation is in progress. Do not enable live payments, invite produ
 
 The limiter is a baseline abuse-control layer, not a replacement for provider-side fraud controls, CAPTCHA on public signup, or tailored limits for future public unauthenticated endpoints. CI is a source-validation gate only; it does not prove Edge Function deployment, Cloudflare publishing, provider connectivity or browser acceptance.
 
-## Isolated designated test account
+## Isolated designated Paystack test account
 
-- The exact authenticated email `trademonarchofficial@gmail.com` is the only account eligible for simulated payment settlement. The Admin identity remains `devlyonofficial@gmail.com`; it does not receive the payment bypass.
-- Hosting checkout creates normal order, subscription and payment records, marks the payment provider as `test`, sets `is_test=true`, and settles the subscription through a server-only database function. No Paystack initialization or charge is sent for this account.
-- Developer Partner application checkout creates an application record marked `is_test=true` and activates the role only through the server-side test verification branch.
-- Client payment records created by the designated account are also marked `is_test=true`.
-- Test refunds against simulated hosting payments are recorded as successful test refunds without calling Paystack. Genuine Paystack refunds continue through the provider API.
-- Internal test markers are removed from the Admin billing API response; customer-facing payment views do not show test-mode labels. Test payment rows are displayed with the ordinary Paystack presentation.
-- Test records are scoped by explicit `is_test=true` flags on payments, orders, partner applications, client payment records and refunds. API responses for both member and Admin finance dashboards omit this internal marker; the Admin hosting billing response also masks the test provider as Paystack for ordinary display. Any later cleanup must target only these flagged rows and preserve genuine rows. No test records have been purged.
-- This is not a global sandbox switch. Any other email continues through the normal Paystack path.
+- The exact authenticated email `trademonarchofficial@gmail.com` is the only account eligible for Paystack test-mode credentials. The Admin identity remains `devlyonofficial@gmail.com`; it does not receive the test-mode checkout by default.
+- Hosting checkout and Developer Partner application checkout now initialize real Paystack test-mode transactions for the designated account. The payment rows retain `provider=test` and `is_test=true`; successful test payments are verified with the test secret before the existing isolated test settlement/activation path runs.
+- The designated account's test checkout fails closed with a configuration error until `PAYSTACK_TEST_SECRET_KEY` is added to Supabase Edge Function secrets. It must never fall back to the live key.
+- Admin refunds against a marked test transaction use the Paystack test secret; refunds against genuine payments use the live secret. Refund records retain the `is_test` marker.
+- The live Paystack key remains the default for every other account. Credential selection is server-side and cannot be changed by a browser request.
+- Client payment records created by the designated account remain marked `is_test=true`.
+- Internal test markers are removed from ordinary Admin/member finance responses; test payments retain the normal Paystack presentation in dashboards.
+- Test records are scoped by explicit `is_test=true` flags on payments, orders, partner applications, client payment records and refunds. Any later cleanup must target only these flagged rows and preserve genuine records. No test records have been purged.
+- The current browser return flow verifies hosting and Developer Partner payments directly with Paystack. The existing webhook endpoint is still configured for the live environment; test webhook delivery must not be enabled until its signature/settlement routing is extended for test transactions.
 
 ## Provider configuration checklist
 
@@ -34,7 +35,9 @@ Configure secrets only in Supabase Edge Function secrets. Never commit them or p
 - [ ] `CLOUDFLARE_ACCOUNT_ID` and least-privilege `CLOUDFLARE_API_TOKEN`: Pages project and deployment operations.
 - [ ] `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET` and `GITHUB_TOKEN_ENCRYPTION_KEY`: OAuth credentials, independent random secrets of at least 32 characters for state signing and token encryption.
 - [ ] `DEVPAGES_APP_URL`: canonical application origin; GitHub OAuth callback must be `<DEVPAGES_APP_URL>/auth/github/callback`.
-- [ ] `PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET`: begin with Paystack test credentials.
+- [ ] `PAYSTACK_SECRET_KEY`: live Paystack secret key used by every account except the designated test account.
+- [ ] `PAYSTACK_TEST_SECRET_KEY`: Paystack test secret key used only by `trademonarchofficial@gmail.com`; the test checkout is blocked until this is configured.
+- [ ] `PAYSTACK_WEBHOOK_SECRET`: live webhook signing secret. Test webhook routing is not yet enabled; use the authenticated browser-return verification flow for test transactions.
 - [ ] `PAYSTACK_ENABLED_CURRENCIES=NGN`: keep USD disabled until the merchant account's USD capability is confirmed and a successful USD sandbox flow is accepted.
 - [ ] `BILLING_CRON_SECRET`: independent random secret of at least 32 characters.
 - [ ] Paystack webhook URL: `https://xkkczzhjffocfywjlukr.supabase.co/functions/v1/paystack-webhook`.
