@@ -1,21 +1,11 @@
-// Do not make Domain Centre depend on a second Supabase SDK download.
-// The account page already maintains the authenticated session in browser storage.
-const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
-const readStoredSession = () => {
-  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
-    try {
-      const raw = getStorage().getItem(AUTH_STORAGE_KEY);
-      if (!raw) continue;
-      const saved = JSON.parse(raw);
-      const session = saved && (saved.currentSession || saved.session || saved);
-      if (session && session.access_token) return session;
-    } catch (error) {
-      console.warn("DEVPAGES session storage area unavailable.", error);
-    }
+import { getStoredAccountSession } from "./account-session.js";
+
+// Domain Centre uses the same refreshed session as the member dashboard.
+const supabase = {
+  auth: {
+    getSession: async () => ({ data: { session: await getStoredAccountSession() }, error: null })
   }
-  return null;
 };
-const supabase = { auth: { getSession: async () => ({ data: { session: readStoredSession() }, error: null }) } };
 const USD_NGN=1500;
 const money=(usd,currency)=>currency==="NGN"?"₦"+Math.round(usd*USD_NGN).toLocaleString("en-NG"):"$"+usd.toFixed(2).replace(/\.00$/,"");
 const priceText=(price,currency)=>money(price.first_year_ngn/1500,currency)+" first year · "+money(price.renewal_year_ngn/1500,currency)+" annual renewal after year one";
