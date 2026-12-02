@@ -706,7 +706,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const lead=Array.isArray(data)?data[0]:data;
     if(!lead)return json({error:"This lead has already been claimed by another Developer Partner."},409);
     await audit("partner.lead_claimed","partner_lead",lead.id);
-    return json({ok:true,lead});
+    return json({ok:true,lead:{id:lead.id,business_name:lead.business_name,contact_name:lead.contact_name,contact_phone:lead.contact_phone,website_url:lead.website_url,notes:lead.notes,status:lead.status,created_at:lead.created_at,claimed_at:lead.claimed_at}});
   }
 
   if (action === "create-partner-lead") {
@@ -748,12 +748,12 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "list-partner-leads") {
     if (!isDeveloper && !isAdmin) return json({error:"Developer Partner or administrator access required"},403);
     if(isAdmin){
-      const {data,error}=await privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(500);
+      const {data,error}=await privateDb.from("partner_leads").select("id,partner_id,business_name,contact_name,contact_phone,website_url,notes,status,created_at,claimed_at,source,imported_by").order("created_at",{ascending:false}).limit(500);
       if(error)return json({error:error.message},400);
       return json({leads:data||[]});
     }
     const [{data:owned,error:ownedError},{data:available,error:availableError}]=await Promise.all([
-      privateDb.from("partner_leads").select("*").eq("partner_id",userId).order("created_at",{ascending:false}).limit(200),
+      privateDb.from("partner_leads").select("id,partner_id,business_name,contact_name,contact_phone,website_url,notes,status,created_at,claimed_at").eq("partner_id",userId).order("created_at",{ascending:false}).limit(200),
       privateDb.from("partner_leads").select("id,business_name,status,created_at,partner_id,claimed_at").is("partner_id",null).order("created_at",{ascending:false}).limit(100)
     ]);
     if(ownedError||availableError)return json({error:"Could not load leads."},400);
