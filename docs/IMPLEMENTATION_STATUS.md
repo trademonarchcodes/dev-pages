@@ -17,21 +17,39 @@
 - [x] Supabase `platform-api` deployed and active at version 6 with verified-email invitation acceptance and the one-time first-admin bootstrap endpoint.
 - [x] Supabase security advisor currently reports no warning findings.
 
-## Phase 2 onward
-- Website project creation, ZIP upload and Cloudflare deployment require end-to-end implementation and verification.
-- GitHub OAuth/app authorization, repository selection and secure token storage remain.
-- Hostinger registrar integration and external-domain workflows remain.
-- Paystack checkout, signed webhook verification, refunds and NGN/USD account capability verification remain.
-- Hosting plan catalogue/pricing administration, orders, subscriptions, seven-day grace-period scheduler, suspension/restoration and renewal notifications remain.
-- Immutable double-entry ledger posting/reversal and complete finance reconciliation remain.
-- Admin management screens and functional customer domain/billing screens remain.
-- Email delivery, production monitoring, backup/restore drills, rate limits and integrated security/performance testing remain.
+## Phase 2 — Website creation and hosting
+- [x] Owner-scoped website project creation and editing, with address validation and project ownership transfer restricted to administrators.
+- [x] Private ZIP upload registration with archive-size, path-traversal, file-count and extraction limits.
+- [x] Individual-file updates merged into the last deployed source archive without deleting untouched files.
+- [x] GitHub OAuth flow with signed, expiring state; access tokens are encrypted server-side; users can list repositories, import a branch, sync and disconnect.
+- [x] Cloudflare Pages Direct Upload pipeline: create/link project, request short-lived upload JWT, check missing assets, upload content-addressed assets and submit deployment manifest.
+- [x] Deployment records track source uploads and asynchronous Cloudflare deployment IDs; customers can refresh status, inspect deployment logs and redeploy saved source.
+- [x] Custom-domain requests are linked to projects and recorded for manual Hostinger registration; customer domain centre and admin DNS/status/expiry management are connected.
+- [x] Domain renewals remain manual as approved.
+- [x] Supabase Edge Function `platform-api` deployed at version 8 with Phase 2 endpoints.
+- [ ] Configure Cloudflare Pages and GitHub OAuth secrets in Supabase before provider-dependent live flows can operate.
+- [ ] Complete integrated customer/browser tests during the final acceptance phase; no test customer website has been deployed.
+
+## Phase 3 — Payments and business operations
+- [ ] Paystack checkout, signed webhook verification, refunds and NGN/USD account capability verification.
+- [ ] Hosting plan catalogue/pricing administration, orders, subscriptions, seven-day grace-period scheduler, suspension/restoration and renewal notifications.
+- [ ] Developer remittance workflow and immutable double-entry ledger reconciliation.
+- [ ] Partner management and lead lifecycle.
+
+## Phase 4 — Dashboards and UX
+- [ ] Complete customer, developer, partner and admin dashboard modules.
+- [ ] Notifications/account activity and support information.
+- [ ] Final responsive design integration.
+
+## Phase 5 — Final preparation
+- [ ] Security hardening, provider configuration, documentation, deployment config and implementation freeze.
+- [ ] Full integrated acceptance suite across all roles and failure cases.
 
 ## Configuration and release gates
 - Browser only receives `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
-- Set `BOOTSTRAP_ADMIN_EMAIL` as a Supabase Edge Function secret before the first administrator claims access.
+- Configure `BOOTSTRAP_ADMIN_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY` and `DEVPAGES_APP_URL` in Supabase Edge Function secrets before using the corresponding flows.
 - Server secrets must be configured in Supabase Edge Function secrets; never commit provider credentials.
-- No production website deployment, domain purchase, or live payment has been triggered.
+- No customer website deployment, external domain purchase or live payment has been initiated. The existing DEVPAGES Cloudflare Pages project is connected to GitHub `main` and automatically builds pushed commits.
 - `main` is now the working implementation branch. Cloudflare publishing remains a separate release action.
 
 ## Testing status
