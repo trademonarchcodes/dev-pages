@@ -487,6 +487,7 @@ async function loadDeveloperProfile(user) {
     }
     const profile = Array.isArray(profileRows) ? profileRows[0] : null;
     if (!profile) throw new Error("No developer profile exists for this account yet. Please contact DEVPAGES support so it can be created safely.");
+    $("developer-profile-retry")?.remove();
 
     $("developer-display-name").value = profile.display_name || "";
     $("developer-bio").value = profile.bio || "";
@@ -638,6 +639,28 @@ async function loadDeveloperProfile(user) {
       profileLink.removeAttribute("href");
     }
     if (note) { note.textContent = message; note.style.color = "#ff8b94"; }
+    let retry = $("developer-profile-retry");
+    if (!retry && note) {
+      retry = document.createElement("button");
+      retry.id = "developer-profile-retry";
+      retry.type = "button";
+      retry.className = "auth-submit";
+      retry.style.marginTop = "12px";
+      note.insertAdjacentElement("afterend", retry);
+    }
+    if (retry) {
+      retry.disabled = false;
+      retry.textContent = "Retry loading profile ↻";
+      retry.onclick = async () => {
+        retry.disabled = true;
+        retry.textContent = "Loading profile…";
+        await loadDeveloperProfile(user);
+        if (retry.isConnected) {
+          retry.disabled = false;
+          retry.textContent = "Retry loading profile ↻";
+        }
+      };
+    }
     console.error("DEVPAGES developer profile load failed:", error);
   }
 }
