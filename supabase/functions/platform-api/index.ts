@@ -190,6 +190,212 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     });
   };
 
+  const paystackSecret = Deno.env.get("PAYSTACK_SECRET_KEY") || "";
+  const enabledCurrencies = (Deno.env.get("PAYSTACK_ENABLED_CURRENCIES") || "NGN").split(",").map((v) => v.trim().toUpperCase()).filter((v) => ["NGN","USD"].includes(v));
+  const paystackRequest = async (path: string, init: RequestInit = {}) => {
+    if (!paystackSecret) throw new Error("Paystack is not configured on the server.");
+    const response = await fetch("https://api.paystack.co" + path, {
+      ...init,
+      headers: { Authorization: "Bearer " + paystackSecret, "Content-Type": "application/json", ...(init.headers || {}) }
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.status === false) throw new Error(String(payload.message || "Paystack request failed."));
+    return payload.data || {};
+  };
+
+  if (action === "list-hosting-plans") {
+    const { data, error } = await privateDb.from("hosting_plans").select("id,code,name,interval,currency,amount_minor,limits").eq("active",true).order("amount_minor");
+    if (error) return json({ error: "Could not load hosting plans." }, 500);
+    return json({ plans: data || [], enabled_currencies: enabledCurrencies });
+  }
+
+  if (action === "admin-save-hosting-plan") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const code=String(input.code||"").trim().toLowerCase();
+    const name=String(input.name||"").trim();
+    const interval=String(input.interval||"");
+    const currency=String(input.currency||"");
+    const amount=Number(input.amount_minor);
+    if(!/^[a-z0-9_-]{2,48}$/.test(code)||!name||name.length>120||!["month","year"].includes(interval)||!["NGN","USD"].includes(currency)||!Number.isSafeInteger(amount)||amount<=0)
+      return json({error:"Enter a valid plan name, code, monthly/yearly interval, currency and positive amount in minor units."},400);
+    const {data,error}=await privateDb.from("hosting_plans").upsert({code,name,interval,currency,amount_minor:amount,limits:input.limits&&typeof input.limits==="object"?input.limits:{},active:input.active!==false},{onConflict:"code,currency,interval"}).select("id,code,name,interval,currency,amount_minor,active").single();
+    if(error)return json({error:error.message},400);
+    await audit("billing.hosting_plan_saved","hosting_plan",data.id,{currency,interval,amount_minor:amount});
+    return json({ok:true,plan:data});
+  }
+
+  if (action === "create-hosting-checkout") {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({error:"A verified account email is required for checkout."},400);
+    const planId=String(input.plan_id||"");
+    const projectId=String(input.project_id||"");
+    const {data:plan,error:planError}=await privateDb.from("hosting_plans").select("*").eq("id",planId).eq("active",true).maybeSingle();
+    if(planError||!plan)return json({error:"The selected hosting plan is unavailable."},404);
+    if(!enabledCurrencies.includes(plan.currency))return json({error:"Paystack has not been enabled for "+plan.currency+" on this DEVPAGES account. Choose an enabled currency or configure the account first."},409);
+    if(!Number.isSafeInteger(Number(plan.amount_minor))||Number(plan.amount_minor)<=0)return json({error:"This plan cannot be checked out online."},400);
+    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,name").eq("id",projectId).eq("owner_id",userId).maybeSingle();
+    if(projectError||!project)return json({error:"Website project not found or access denied."},404);
+    const requestedSubscription=String(input.subscription_id||"");
+    let subscription:any=null;
+    if(requestedSubscription){
+      const {data,error}=await privateDb.from("hosting_subscriptions").select("*").eq("id",requestedSubscription).eq("customer_id",userId).maybeSingle();
+      if(error||!data||data.project_id!==projectId||data.plan_id!==planId||data.currency!==plan.currency)return json({error:"Subscription does not match this customer, project and plan."},404);
+      if(data.status==="cancelled")return json({error:"Cancelled subscriptions cannot be renewed."},409);
+      subscription=data;
+    }else{
+      const {data:existing}=await privateDb.from("hosting_subscriptions").select("id,status").eq("project_id",projectId).in("status",["pending","active","past_due","grace_period","suspended"]).limit(1).maybeSingle();
+      if(existing)return json({error:"This website already has a hosting subscription. Use its renewal action instead."},409);
+    }
+    const orderNumber="DVP-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
+    const {data:order,error:orderError}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency:plan.currency,subtotal_minor:plan.amount_minor,total_minor:plan.amount_minor,status:"pending"}).select("id,order_number").single();
+    if(orderError||!order)return json({error:"Could not create the hosting order."},500);
+    const {error:itemError}=await privateDb.from("order_items").insert({order_id:order.id,description_snapshot:plan.name+" ("+plan.interval+" hosting)",quantity:1,unit_amount_minor:plan.amount_minor,total_amount_minor:plan.amount_minor,price_snapshot:{plan_id:plan.id,code:plan.code,name:plan.name,interval:plan.interval,currency:plan.currency,amount_minor:plan.amount_minor}});
+    if(itemError){await privateDb.from("orders").delete().eq("id",order.id);return json({error:"Could not save the order price snapshot."},500);}
+    if(subscription){
+      const {error}=await privateDb.from("hosting_subscriptions").update({order_id:order.id}).eq("id",subscription.id);
+      if(error)return json({error:"Could not prepare the subscription renewal."},500);
+    }else{
+      const {data,error}=await privateDb.from("hosting_subscriptions").insert({customer_id:userId,plan_id:plan.id,project_id:project.id,order_id:order.id,status:"pending",currency:plan.currency,amount_minor:plan.amount_minor}).select("*").single();
+      if(error||!data)return json({error:"Could not create the hosting subscription."},500);
+      subscription=data;
+    }
+    const reference="DVP"+crypto.randomUUID().replaceAll("-","").slice(0,28);
+    const {data:payment,error:paymentError}=await privateDb.from("payments").insert({order_id:order.id,provider:"paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency:plan.currency,amount_minor:plan.amount_minor,status:"initialized"}).select("id").single();
+    if(paymentError||!payment)return json({error:"Could not create the payment record."},500);
+    const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"").replace(/\/$/,"");
+    try{
+      const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({
+        email,amount:plan.amount_minor,currency:plan.currency,reference,
+        callback_url:appUrl?appUrl+"/billing/return":undefined,
+        metadata:{platform:"DEVPAGES",order_id:order.id,subscription_id:subscription.id,project_id:project.id,plan_code:plan.code}
+      })});
+      const {error:saveError}=await privateDb.from("payments").update({checkout_url:checkout.authorization_url,access_code:checkout.access_code,status:"pending"}).eq("id",payment.id);
+      if(saveError)throw new Error("Checkout was created but its payment record could not be updated.");
+      await audit("billing.checkout_initialized","order",order.id,{currency:plan.currency,amount_minor:plan.amount_minor,plan_id:plan.id});
+      return json({ok:true,order_id:order.id,order_number:order.order_number,subscription_id:subscription.id,payment_id:payment.id,reference,authorization_url:checkout.authorization_url,currency:plan.currency,amount_minor:plan.amount_minor});
+    }catch(error){
+      await privateDb.from("payments").update({status:"failed"}).eq("id",payment.id);
+      await privateDb.from("orders").update({status:"failed"}).eq("id",order.id);
+      if(!requestedSubscription)await privateDb.from("hosting_subscriptions").update({status:"cancelled",cancelled_at:new Date().toISOString()}).eq("id",subscription.id);
+      return json({error:error instanceof Error?error.message:"Could not initialize Paystack checkout."},502);
+    }
+  }
+
+  if (action === "verify-hosting-payment") {
+    const reference=String(input.reference||"");
+    if(!reference||reference.length>120)return json({error:"A valid payment reference is required."},400);
+    const {data:payment,error}=await privateDb.from("payments").select("id,order_id,amount_minor,currency,status,provider_reference").eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
+    if(error||!payment)return json({error:"Payment reference not found."},404);
+    const {data:order}=await privateDb.from("orders").select("customer_id").eq("id",payment.order_id).maybeSingle();
+    if(!order||order.customer_id!==userId)return json({error:"Payment does not belong to this account."},403);
+    try{
+      const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference));
+      if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)
+        return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
+      const result=await privateDb.rpc("process_paystack_success",{p_reference:reference,p_provider_transaction_id:Number(verified.id),p_amount_minor:Number(verified.amount),p_currency:String(verified.currency),p_fee_minor:Math.max(0,Math.min(Number(verified.fees||0),Number(verified.amount)-1))});
+      if(result.error)return json({error:"Payment verified but settlement could not be recorded: "+result.error.message},500);
+      await audit("billing.payment_verified","payment",payment.id,{reference,currency:payment.currency});
+      return json({ok:true,settlement:result.data});
+    }catch(error){return json({error:error instanceof Error?error.message:"Payment verification failed."},502);}
+  }
+
+  if (action === "list-customer-billing") {
+    const {data:subscriptions,error}=await privateDb.from("hosting_subscriptions").select("id,project_id,plan_id,order_id,status,currency,amount_minor,current_period_start,current_period_end,next_payment_at,grace_started_at,grace_ends_at,suspended_at,created_at").eq("customer_id",userId).order("created_at",{ascending:false});
+    if(error)return json({error:"Could not load subscriptions."},500);
+    const planIds=[...new Set((subscriptions||[]).map((x:any)=>x.plan_id))];
+    const {data:plans}=planIds.length?await privateDb.from("hosting_plans").select("id,name,interval").in("id",planIds):{data:[]};
+    const projectIds=[...new Set((subscriptions||[]).map((x:any)=>x.project_id).filter(Boolean))];
+    const {data:projects}=projectIds.length?await db.from("website_projects").select("id,name,slug,status").in("id",projectIds).eq("owner_id",userId):{data:[]};
+    return json({subscriptions:(subscriptions||[]).map((x:any)=>({...x,plan:(plans||[]).find((p:any)=>p.id===x.plan_id)||null,project:(projects||[]).find((p:any)=>p.id===x.project_id)||null}))});
+  }
+
+  if (action === "admin-list-billing") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const [orders,payments,subscriptions,refunds,entries]=await Promise.all([
+      privateDb.from("orders").select("*").order("created_at",{ascending:false}).limit(100),
+      privateDb.from("payments").select("id,order_id,provider,provider_reference,currency,amount_minor,status,provider_fee_minor,settled_at,created_at").order("created_at",{ascending:false}).limit(100),
+      privateDb.from("hosting_subscriptions").select("*").order("created_at",{ascending:false}).limit(100),
+      privateDb.from("refunds").select("*").order("created_at",{ascending:false}).limit(100),
+      privateDb.from("journal_entries").select("id,reference,description,currency,status,source_type,source_id,posted_at,created_at").order("created_at",{ascending:false}).limit(100)
+    ]);
+    const err=[orders,payments,subscriptions,refunds,entries].find((x:any)=>x.error);
+    if(err)return json({error:"Could not load billing records."},500);
+    const entryIds=(entries.data||[]).map((x:any)=>x.id);
+    const {data:lines}=entryIds.length?await privateDb.from("journal_lines").select("journal_entry_id,account_id,side,amount_minor,currency").in("journal_entry_id",entryIds):{data:[]};
+    const accountIds=[...new Set((lines||[]).map((x:any)=>x.account_id))];
+    const {data:accounts}=accountIds.length?await privateDb.from("financial_accounts").select("id,code,name").in("id",accountIds):{data:[]};
+    return json({orders:orders.data||[],payments:payments.data||[],subscriptions:subscriptions.data||[],refunds:refunds.data||[],ledger:(entries.data||[]).map((x:any)=>({...x,lines:(lines||[]).filter((l:any)=>l.journal_entry_id===x.id).map((l:any)=>({...l,account:(accounts||[]).find((a:any)=>a.id===l.account_id)||null}))}))});
+  }
+
+  if (action === "admin-request-refund") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const paymentId=String(input.payment_id||"");
+    const amount=Number(input.amount_minor);
+    const reason=String(input.reason||"").trim().slice(0,500);
+    if(!paymentId||!Number.isSafeInteger(amount)||amount<=0||!reason)return json({error:"Payment, positive refund amount and reason are required."},400);
+    const {data:payment,error}=await privateDb.from("payments").select("*").eq("id",paymentId).eq("status","succeeded").maybeSingle();
+    if(error||!payment)return json({error:"Successful payment not found."},404);
+    const {data:prior}=await privateDb.from("refunds").select("amount_minor,status").eq("payment_id",paymentId).in("status",["pending","succeeded"]);
+    const already=(prior||[]).reduce((sum:number,x:any)=>sum+Number(x.amount_minor),0);
+    if(amount+already>Number(payment.amount_minor))return json({error:"Refund exceeds the remaining refundable amount.",remaining_minor:Number(payment.amount_minor)-already},400);
+    try{
+      const result=await paystackRequest("/refund",{method:"POST",body:JSON.stringify({transaction:payment.provider_reference,amount,currency:payment.currency,customer_note:reason,merchant_note:"DEVPAGES refund"})});
+      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:String(result.transaction?.reference||payment.provider_reference),amount_minor:amount,currency:payment.currency,status:"pending",reason}).select("id,status").single();
+      if(saveError)return json({error:"Paystack accepted the refund but DEVPAGES could not save its record. Contact support before retrying."},500);
+      await audit("billing.refund_requested","refund",refund.id,{payment_id:payment.id,amount_minor:amount,currency:payment.currency});
+      return json({ok:true,refund});
+    }catch(error){return json({error:error instanceof Error?error.message:"Refund request failed."},502);}
+  }
+
+  if (action === "admin-run-subscription-maintenance") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const now=new Date();
+    const {data:due,error:dueError}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("status","active").not("current_period_end","is",null).lte("current_period_end",now.toISOString());
+    if(dueError)return json({error:"Could not identify subscriptions due for renewal."},500);
+    for(const sub of due||[])await privateDb.from("hosting_subscriptions").update({status:"grace_period",grace_started_at:now.toISOString(),grace_ends_at:new Date(now.getTime()+7*86400000).toISOString()}).eq("id",sub.id).eq("status","active");
+    const {data:expired,error:expiredError}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("status","grace_period").not("grace_ends_at","is",null).lte("grace_ends_at",now.toISOString());
+    if(expiredError)return json({error:"Could not identify expired grace periods."},500);
+    for(const sub of expired||[]){
+      await privateDb.from("hosting_subscriptions").update({status:"suspended",suspended_at:now.toISOString()}).eq("id",sub.id).eq("status","grace_period");
+      if(sub.project_id)await db.from("website_projects").update({status:"suspended"}).eq("id",sub.project_id);
+    }
+    await audit("billing.subscription_maintenance_run","hosting_subscription",undefined,{entered_grace:(due||[]).length,suspended:(expired||[]).length});
+    return json({ok:true,entered_grace:(due||[]).length,suspended:(expired||[]).length,note:"Run this action on a daily schedule to enforce the seven-day grace period."});
+  }
+
+  if (action === "list-developer-finance") {
+    if(!isDeveloper)return json({error:"Developer access required."},403);
+    const [agreements,payments,remittances]=await Promise.all([
+      privateDb.from("developer_agreements").select("*").eq("developer_id",userId).order("created_at",{ascending:false}),
+      privateDb.from("client_payment_records").select("*").eq("developer_id",userId).order("created_at",{ascending:false}),
+      privateDb.from("developer_remittances").select("*").eq("developer_id",userId).order("created_at",{ascending:false})
+    ]);
+    const err=[agreements,payments,remittances].find((x:any)=>x.error);
+    if(err)return json({error:"Could not load developer financial records."},500);
+    return json({agreements:agreements.data||[],client_payments:payments.data||[],remittances:remittances.data||[]});
+  }
+
+  if (action === "admin-list-developer-finance") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const [agreements,payments,remittances]=await Promise.all([
+      privateDb.from("developer_agreements").select("*").order("created_at",{ascending:false}).limit(200),
+      privateDb.from("client_payment_records").select("*").order("created_at",{ascending:false}).limit(200),
+      privateDb.from("developer_remittances").select("*").order("created_at",{ascending:false}).limit(200)
+    ]);
+    const err=[agreements,payments,remittances].find((x:any)=>x.error);
+    if(err)return json({error:"Could not load developer finance records."},500);
+    return json({agreements:agreements.data||[],client_payments:payments.data||[],remittances:remittances.data||[]});
+  }
+
+  if (action === "admin-list-partners") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const {data,error}=await privateDb.from("partner_profiles").select("*").order("created_at",{ascending:false}).limit(200);
+    if(error)return json({error:"Could not load partner profiles."},500);
+    const ids=(data||[]).map((x:any)=>x.id);
+    const {data:profiles}=ids.length?await db.from("profiles").select("id,full_name,email,phone").in("id",ids):{data:[]};
+    const {data:leads}=ids.length?await privateDb.from("partner_leads").select("partner_id,status").in("partner_id",ids):{data:[]};
+    return json({partners:(data||[]).map((x:any)=>({...x,profile:(profiles||[]).find((p:any)=>p.id===x.id)||null,lead_count:(leads||[]).filter((l:any)=>l.partner_id===x.id).length}))});
+  }
+
   if (action === "bootstrap-admin") {
     const configuredEmail = (Deno.env.get("BOOTSTRAP_ADMIN_EMAIL") || "").trim().toLowerCase();
     if (!configuredEmail || email !== configuredEmail) {
