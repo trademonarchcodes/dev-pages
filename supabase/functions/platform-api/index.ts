@@ -762,14 +762,16 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "update-partner-lead") {
-    if (!isAdmin) return json({error:"Administrator access required"},403);
+    if (!isAdmin && !isDeveloper) return json({error:"Developer Partner or administrator access required"},403);
     const leadId=String(input.lead_id||"");
     const status=String(input.status||"");
     if(!leadId||!["new","contacted","qualified","converted","closed"].includes(status))return json({error:"Invalid lead status"},400);
-    const {data,error}=await privateDb.from("partner_leads").update({status}).eq("id",leadId).select("id,status,partner_id,business_name").maybeSingle();
-    if(error||!data)return json({error:error?.message||"Lead not found"},404);
-    await audit("admin.partner_lead_status_updated","partner_lead",leadId,{status});
-    await db.from("notifications").insert({user_id:data.partner_id,title:"Lead status updated",body:"Your DEVPAGES lead for "+data.business_name+" is now marked "+status+".",channel:"in_app"});
+    let query=privateDb.from("partner_leads").update({status}).eq("id",leadId);
+    if(!isAdmin)query=query.eq("partner_id",userId);
+    const {data,error}=await query.select("id,status,partner_id,business_name").maybeSingle();
+    if(error||!data)return json({error:error?.message||"Lead not found or access denied"},404);
+    await audit(isAdmin?"admin.partner_lead_status_updated":"partner.lead_status_updated","partner_lead",leadId,{status});
+    if(data.partner_id!==userId)await db.from("notifications").insert({user_id:data.partner_id,title:"Lead status updated",body:"Your DEVPAGES lead for "+data.business_name+" is now marked "+status+".",channel:"in_app"});
     return json({ok:true,lead:data});
   }
 
