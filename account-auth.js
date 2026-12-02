@@ -909,6 +909,7 @@ async function loadBillingStatus(user) {
       const card = document.createElement("article"); card.className = "dash-card";
       card.dataset.domainId = domain.id || "";
       card.dataset.domainStatus = domain.status || "";
+      card.dataset.domainDeleted = domain.deleted_at ? "1" : "0";
       card.dataset.cloudAccount = domain.cloudflare_account_id || "";
       const heading = document.createElement("h3"); heading.textContent = domain.hostname;
       const cloudName = (payload.hosting_accounts || []).find(a => a.account_id === domain.cloudflare_account_id)?.label || "Assigned DevCloud";
