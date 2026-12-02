@@ -778,10 +778,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!projectId || !targetUserId) return json({ error: "Project and new owner are required." }, 400);
     const { data: target, error: targetError } = await db.auth.admin.getUserById(targetUserId);
     if (targetError || !target?.user) return json({ error: "The selected new owner account does not exist." }, 404);
+    const { data: existingProject, error: existingError } = await db.from("website_projects")
+      .select("id,owner_id").eq("id", projectId).maybeSingle();
+    if (existingError || !existingProject) return json({ error: "Project not found." }, 404);
     const { data, error } = await db.from("website_projects").update({ owner_id: targetUserId })
       .eq("id", projectId).select("id,name,slug,owner_id").maybeSingle();
     if (error || !data) return json({ error: error?.message || "Project not found." }, 400);
-    await audit("website.project_ownership_transferred", "website_project", projectId, { previous_owner_id: input.previous_owner_id || null, new_owner_id: targetUserId });
+    await audit("website.project_ownership_transferred", "website_project", projectId, { previous_owner_id: existingProject.owner_id, new_owner_id: targetUserId });
     return json({ ok: true, project: data });
   }
 
@@ -848,8 +851,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const response = await fetch(base, { method: "POST", headers, body: JSON.stringify({ name: domain.domain_name }) });
       payload = await response.json().catch(() => ({}));
       if (!response.ok || payload.success === false) {
-        const reason = (payload.errors || []).map((item: any) => item.message).join("; ");
-        return json({ error: reason || "Cloudflare could not attach this custom domain." }, response.status === 409 ? 409 : 502);
+        if (response.status !== 409) {
+          const reason = (payload.errors || []).map((item: any) => item.message).join("; ");
+          return json({ error: reason || "Cloudflare could not attach this custom domain." }, 502);
+        }
+        // A previous attempt may have created the domain before the response was lost.
+        const listResponse = await fetch(base + "?per_page=25", { headers });
+        payload = await listResponse.json().catch(() => ({}));
+        if (!listResponse.ok || payload.success === false) return json({ error: "Cloudflare reports this domain already exists, but its status could not be loaded." }, 502);
       }
     } else {
       const response = await fetch(base + "?per_page=25", { headers });
