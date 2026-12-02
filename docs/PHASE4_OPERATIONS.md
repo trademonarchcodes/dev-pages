@@ -38,9 +38,12 @@ These are operational controls, not a guarantee against deliberate off-platform 
 Every authenticated workspace has a bell with an unread count. The count remains visible until the user opens the notification centre, at which point unread items are marked read. Notifications display title, message and timestamp. The dashboard refreshes the notification list periodically.
 
 Current events include:
-- New Developer Partner lead → administrators.
-- Lead status update → the Developer Partner who registered the lead.
+- Self-registered Developer Partner lead → administrators.
+- Administrator-assigned DEVPAGES lead → the assigned Developer Partner.
+- Lead status update → the Developer Partner who owns the lead.
 - Project assignment → the assigned Developer Partner.
+- Client payment record or remittance submission → administrators.
+- Remittance confirmation or rejection → the affected Developer Partner.
 - Hosting payment, refund and subscription grace/suspension events → affected customer.
 
 Notifications use the user's own row-scoped `public.notifications` records and the existing self-read/self-update RLS policies.
