@@ -9,15 +9,18 @@ const $ = (id) => document.getElementById(id);
 
 const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
 function readSavedAccountSession() {
-  for (const storage of [window.localStorage, window.sessionStorage]) {
+  // Access each storage object inside its own try block: on some mobile
+  // browsers even reading window.localStorage can throw a SecurityError.
+  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
     try {
+      const storage = getStorage();
       const raw = storage.getItem(AUTH_STORAGE_KEY);
       if (!raw) continue;
       const saved = JSON.parse(raw);
-      const session = saved && (saved.currentSession || saved);
+      const session = saved && (saved.currentSession || saved.session || saved);
       if (session?.access_token) return session;
     } catch (error) {
-      console.warn("Could not read saved DEVPAGES session.", error);
+      console.warn("DEVPAGES session storage is unavailable in this storage area.", error);
     }
   }
   return null;
@@ -454,7 +457,7 @@ if ($("account-name")) {
     console.error("DEVPAGES account initialisation failed:", accountError);
     const status = $("account-status");
     if (status) status.textContent = "Session could not be loaded";
-    showMessage("Your saved sign-in session could not be read. Please sign in again. Your account and registration details have not been changed.", "error");
+    showMessage("DEVPAGES could not access your saved sign-in session. Your account and records are safe. Check that site storage is enabled, then tap Reload dashboard. You do not need to register again.", "error");
     const ordersRoot = $("member-domain-orders");
     if (ordersRoot && ordersRoot.querySelector(".billing-loader")) {
       ordersRoot.replaceChildren();
