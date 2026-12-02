@@ -26,7 +26,6 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
   let totalBytes = 0;
   let failed = false;
   let finished = false;
-  let rootPrefix = "";
 
   const finish = () => {
     if (failed || finished) return;
@@ -34,6 +33,15 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
       failed = true;
       reject(new Error("ZIP archive is empty or incomplete"));
       return;
+    }
+    // GitHub ZIP archives wrap the website in one repository-name directory.
+    // Strip that wrapper only when every extracted file shares the same top-level folder.
+    if (output.length) {
+      const firstSegment = output[0].path.split("/")[0];
+      const prefix = firstSegment + "/";
+      if (output.every((file) => file.path.startsWith(prefix))) {
+        for (const file of output) file.path = file.path.slice(prefix.length);
+      }
     }
     if (!output.some((file) => file.path.toLowerCase() === "index.html")) {
       failed = true;
@@ -46,20 +54,14 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
 
   const unzip = new Unzip((file) => {
     opened++;
-    const rawPath = file.name;
-    if (opened === 1 && rawPath.endsWith("/") && rawPath.split("/").filter(Boolean).length === 1) {
-      rootPrefix = rawPath;
-    }
-    const path = rootPrefix && rawPath.startsWith(rootPrefix) ? rawPath.slice(rootPrefix.length) : rawPath;
-    const isDirectory = rawPath.endsWith("/") || path.length === 0;
-    const normalizedPath = isDirectory ? path.replace(/\/$/, "") : path;
-
+    const path = file.name;
+    const isDirectory = path.endsWith("/");
+    const normalizedPath = isDirectory ? path.slice(0, -1) : path;
     if (opened > 2000 || (normalizedPath && !safeZipPath(normalizedPath))) {
       failed = true;
       reject(new Error("ZIP contains too many entries or an unsafe file path"));
       return;
     }
-
     const chunks: Uint8Array[] = [];
     let fileBytes = 0;
     file.ondata = (error, chunk, final) => {
