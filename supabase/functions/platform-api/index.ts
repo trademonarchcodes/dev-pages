@@ -132,6 +132,34 @@ const base64Bytes = (bytes: Uint8Array) => {
   return btoa(binary);
 };
 
+
+const base64Url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromBase64Url = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), (c) => c.charCodeAt(0));
+const githubStateSignature = async (payload: string) => {
+  const secret = Deno.env.get("GITHUB_OAUTH_STATE_SECRET") || "";
+  if (secret.length < 32) throw new Error("GITHUB_OAUTH_STATE_SECRET must contain at least 32 characters");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return base64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload))));
+};
+const githubEncryptionKey = async () => {
+  const secret = Deno.env.get("GITHUB_TOKEN_ENCRYPTION_KEY") || "";
+  if (secret.length < 32) throw new Error("GITHUB_TOKEN_ENCRYPTION_KEY must contain at least 32 characters");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+};
+const encryptGithubToken = async (token: string) => {
+  const key = await githubEncryptionKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(token));
+  return JSON.stringify({ iv: base64Url(iv), ciphertext: base64Url(new Uint8Array(encrypted)) });
+};
+const decryptGithubToken = async (value: string) => {
+  const record = JSON.parse(value);
+  const key = await githubEncryptionKey();
+  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(record.iv) }, key, fromBase64Url(record.ciphertext));
+  return new TextDecoder().decode(clear);
+};
+
 const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const userId = ctx.userClaims?.sub;
@@ -347,6 +375,136 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
 
+
+  if (action === "github-connect") {
+    const clientId = Deno.env.get("GITHUB_CLIENT_ID") || "";
+    if (!clientId) return json({ error: "GitHub OAuth is not configured. Add GITHUB_CLIENT_ID to Supabase Edge Function secrets." }, 503);
+    try {
+      const payload = base64Url(new TextEncoder().encode(JSON.stringify({ uid: userId, ts: Date.now(), nonce: base64Url(crypto.getRandomValues(new Uint8Array(18))) })));
+      const state = payload + "." + await githubStateSignature(payload);
+      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpages.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
+      const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, scope: "repo read:user", state });
+      return json({ ok: true, authorization_url: "https://github.com/login/oauth/authorize?" + params.toString() });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "GitHub OAuth setup error" }, 503);
+    }
+  }
+
+  if (action === "github-oauth-callback") {
+    const code = String(input.code || "");
+    const state = String(input.state || "");
+    const [payload, signature, extra] = state.split(".");
+    if (!code || !payload || !signature || extra || payload.length > 2000) return json({ error: "Invalid GitHub OAuth callback" }, 400);
+    try {
+      const expected = await githubStateSignature(payload);
+      const a = new TextEncoder().encode(signature);
+      const b = new TextEncoder().encode(expected);
+      if (a.length !== b.length || !crypto.subtle.timingSafeEqual) {
+        if (signature !== expected) return json({ error: "Invalid OAuth state signature" }, 403);
+      } else if (!crypto.subtle.timingSafeEqual(a, b)) return json({ error: "Invalid OAuth state signature" }, 403);
+      const stateData = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+      if (stateData.uid !== userId || !Number.isFinite(stateData.ts) || Date.now() - stateData.ts > 10 * 60 * 1000 || Date.now() < stateData.ts) {
+        return json({ error: "OAuth state expired or belongs to another account" }, 403);
+      }
+      const clientId = Deno.env.get("GITHUB_CLIENT_ID") || "";
+      const clientSecret = Deno.env.get("GITHUB_CLIENT_SECRET") || "";
+      if (!clientId || !clientSecret) return json({ error: "GitHub OAuth client credentials are not configured" }, 503);
+      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpages.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
+      const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri })
+      });
+      const tokenData = await tokenResponse.json();
+      if (!tokenResponse.ok || tokenData.error || !tokenData.access_token) return json({ error: tokenData.error_description || "GitHub authorization failed" }, 400);
+      const profileResponse = await fetch("https://api.github.com/user", {
+        headers: { Authorization: "Bearer " + tokenData.access_token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }
+      });
+      const profile = await profileResponse.json();
+      if (!profileResponse.ok || !profile.login) return json({ error: "Could not verify the connected GitHub account" }, 502);
+      const encrypted = await encryptGithubToken(tokenData.access_token);
+      const { data, error } = await privateDb.from("github_connections").upsert({
+        user_id: userId, github_account: String(profile.login), encrypted_token_ref: encrypted
+      }, { onConflict: "user_id" }).select("id,github_account").single();
+      if (error) return json({ error: "Could not securely save GitHub connection: " + error.message }, 500);
+      await audit("github.account_connected", "github_connection", data.id, { github_account: data.github_account });
+      return json({ ok: true, github_account: data.github_account });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "GitHub connection failed" }, 500);
+    }
+  }
+
+  if (action === "github-status" || action === "github-list-repositories") {
+    const { data: connection, error } = await privateDb.from("github_connections")
+      .select("id,github_account,encrypted_token_ref").eq("user_id", userId).maybeSingle();
+    if (error) return json({ error: error.message }, 500);
+    if (!connection) return json({ connected: false, repositories: [] });
+    if (action === "github-status") return json({ connected: true, github_account: connection.github_account });
+    try {
+      const token = await decryptGithubToken(connection.encrypted_token_ref);
+      const response = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member", {
+        headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }
+      });
+      const repos = await response.json();
+      if (!response.ok || !Array.isArray(repos)) return json({ error: "Could not list GitHub repositories" }, 502);
+      return json({ connected: true, github_account: connection.github_account, repositories: repos.map((repo: any) => ({
+        full_name: repo.full_name, name: repo.name, private: repo.private, default_branch: repo.default_branch,
+        description: repo.description, updated_at: repo.updated_at
+      })) });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "GitHub token could not be read" }, 500);
+    }
+  }
+
+  if (action === "github-import-repository") {
+    const projectId = String(input.project_id || "");
+    const fullName = String(input.repository_full_name || "");
+    const branch = String(input.branch || "");
+    if (!projectId || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName) || !/^[A-Za-z0-9._/-]{1,120}$/.test(branch) || branch.includes("..")) {
+      return json({ error: "Valid project, repository and branch are required" }, 400);
+    }
+    const { data: project, error: projectError } = await db.from("website_projects").select("id,owner_id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    const { data: connection, error: connectionError } = await privateDb.from("github_connections")
+      .select("id,encrypted_token_ref").eq("user_id", userId).maybeSingle();
+    if (connectionError || !connection) return json({ error: "Connect GitHub before importing a repository" }, 400);
+    try {
+      const token = await decryptGithubToken(connection.encrypted_token_ref);
+      const repoResponse = await fetch("https://api.github.com/repos/" + fullName, {
+        headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }
+      });
+      const repoData = await repoResponse.json();
+      if (!repoResponse.ok) return json({ error: "GitHub repository is unavailable to the connected account" }, 403);
+      const selectedBranch = branch || repoData.default_branch;
+      const archiveResponse = await fetch("https://api.github.com/repos/" + fullName + "/zipball/" + encodeURIComponent(selectedBranch), {
+        headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }
+      });
+      if (!archiveResponse.ok) return json({ error: "Could not download the selected GitHub branch" }, 502);
+      const archive = await archiveResponse.arrayBuffer();
+      if (archive.byteLength <= 0 || archive.byteLength > 50 * 1024 * 1024) return json({ error: "GitHub source archive must be no larger than 50 MB" }, 400);
+      const storagePath = userId + "/" + projectId + "/" + Date.now() + "-github-source.zip";
+      const { error: storageError } = await db.storage.from("website-source-archives").upload(storagePath, new Uint8Array(archive), {
+        upsert: false, contentType: "application/zip"
+      });
+      if (storageError) return json({ error: "Could not store GitHub source archive: " + storageError.message }, 500);
+      const { data: upload, error: uploadError } = await privateDb.from("website_uploads").insert({
+        project_id: projectId, uploaded_by: userId, storage_path: storagePath,
+        original_filename: fullName.replace("/", "-") + ".zip", file_size_bytes: archive.byteLength, status: "uploaded"
+      }).select("id").single();
+      if (uploadError) {
+        await db.storage.from("website-source-archives").remove([storagePath]);
+        return json({ error: "Could not register GitHub source archive: " + uploadError.message }, 500);
+      }
+      await privateDb.from("project_repositories").upsert({
+        project_id: projectId, connection_id: connection.id, repository_full_name: fullName,
+        repository_id: repoData.id, branch_name: selectedBranch, root_directory: "/"
+      }, { onConflict: "project_id" });
+      await db.from("website_projects").update({ source_type: "github", production_branch: selectedBranch }).eq("id", projectId).eq("owner_id", userId);
+      await audit("github.repository_imported", "website_project", projectId, { repository: fullName, branch: selectedBranch });
+      return json({ ok: true, upload_id: upload.id, repository: fullName, branch: selectedBranch });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "GitHub repository import failed" }, 500);
+    }
+  }
 
   if (action === "deploy-website") {
     const projectId = String(input.project_id || "");
