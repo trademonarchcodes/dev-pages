@@ -9,8 +9,8 @@ const $ = (id) => document.getElementById(id);
 
 const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
 function readSavedAccountSession() {
-  // Access each storage object inside its own try block: on some mobile
-  // browsers even reading window.localStorage can throw a SecurityError.
+  // Resolve each storage object inside its own try block. Accessing the
+  // localStorage/sessionStorage property itself can throw on mobile browsers.
   for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
     try {
       const storage = getStorage();
@@ -20,7 +20,7 @@ function readSavedAccountSession() {
       const session = saved && (saved.currentSession || saved.session || saved);
       if (session?.access_token) return session;
     } catch (error) {
-      console.warn("DEVPAGES session storage is unavailable in this storage area.", error);
+      console.warn("DEVPAGES session storage area is unavailable.", error);
     }
   }
   return null;
