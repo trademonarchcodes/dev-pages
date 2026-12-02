@@ -21,7 +21,7 @@ const safeZipPath = (name: string) => {
 
 const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
   const output: Array<{ path: string; bytes: Uint8Array }> = [];
-  let opened = 0, completed = 0, totalBytes = 0, failed = false, finished = false;
+  let opened = 0, completed = 0, totalBytes = 0, failed = false, finished = false, rootPrefix = "";
   const finish = () => {
     if (failed) return;
     if (finished) return;\n    if (!opened || completed !== opened) { failed = true; reject(new Error("ZIP archive is empty or incomplete")); return; }\n    finished = true;
