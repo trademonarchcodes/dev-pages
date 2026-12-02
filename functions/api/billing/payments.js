@@ -10,7 +10,7 @@ export async function onRequestGet({ request, env }) {
     return json({ error: "Request origin rejected." }, 403);
   }
 
-  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "");
   if (!token) return json({ error: "Please sign in." }, 401);
   if (!env.DB) return json({ error: "Payment history database is not configured." }, 503);
   const supabaseUrl = env.SUPABASE_URL || "https://xkkczzhjffocfywjlukr.supabase.co";
@@ -21,7 +21,7 @@ export async function onRequestGet({ request, env }) {
     const authTimer = setTimeout(() => authController.abort(), 8000);
     let auth, user;
     try {
-      auth = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
+      auth = await fetch(supabaseUrl.replace(/\\/$/, "") + "/auth/v1/user", {
         headers: { apikey: publishableKey, Authorization: "Bearer " + token },
         signal: authController.signal
       });
@@ -32,11 +32,45 @@ export async function onRequestGet({ request, env }) {
     }
     if (!user?.id) return json({ error: "Could not verify your account." }, 401);
 
-    const result = await env.DB.prepare(
-      "SELECT reference, domain_id, purpose, amount_kobo, currency, status, paid_at, created_at FROM domain_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
-    ).bind(user.id).all();
+    // Hosting setup/renewal payments and Hostinger registrar orders are kept
+    // in separate tables. Join them only after independently scoping both
+    // queries to the authenticated Supabase user ID.
+    const [hostingResult, domainOrderResult] = await Promise.all([
+      env.DB.prepare(
+        "SELECT reference, domain_id, purpose, amount_kobo, currency, status, paid_at, created_at FROM domain_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+      ).bind(user.id).all(),
+      env.DB.prepare(
+        "SELECT id, domain_name, paystack_reference, customer_amount_kobo, status, paid_at, created_at FROM domain_orders WHERE user_id = ? AND paystack_reference IS NOT NULL ORDER BY created_at DESC LIMIT 100"
+      ).bind(user.id).all()
+    ]);
 
-    const payments = result.results || [];
+    const hostingPayments = (hostingResult.results || []).map(payment => ({
+      ...payment,
+      amount_kobo: Number(payment.amount_kobo || 0)
+    }));
+    const registrarPayments = (domainOrderResult.results || []).map(order => ({
+      reference: order.paystack_reference,
+      domain_id: order.id,
+      domain_name: order.domain_name,
+      purpose: "domain_registration",
+      amount_kobo: Number(order.customer_amount_kobo || 0),
+      // customer_amount_kobo is the amount charged to the member in NGN.
+      currency: "NGN",
+      status: ["paid", "registered"].includes(order.status)
+        ? "success"
+        : order.status === "pending"
+          ? "pending"
+          : order.status === "refunded"
+            ? "refunded"
+            : "failed",
+      paid_at: order.paid_at,
+      created_at: order.created_at
+    }));
+
+    const payments = [...hostingPayments, ...registrarPayments]
+      .sort((a, b) => Date.parse(String(b.created_at || "").replace(" ", "T") + (String(b.created_at || "").includes("Z") ? "" : "Z")) -
+        Date.parse(String(a.created_at || "").replace(" ", "T") + (String(a.created_at || "").includes("Z") ? "" : "Z")))
+      .slice(0, 100);
     const successful = payments.filter(payment => payment.status === "success");
     const totalPaidKobo = successful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
     return json({
