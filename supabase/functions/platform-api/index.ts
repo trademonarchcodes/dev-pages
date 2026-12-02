@@ -626,6 +626,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }).select("id,business_name,status,created_at").single();
     if(error)return json({error:error.message},400);
     await audit("partner.lead_created","partner_lead",data.id);
+    const {data:admins}=await db.from("user_roles").select("user_id").eq("role","admin");
+    if(admins?.length)await db.from("notifications").insert(admins.map((admin:any)=>({user_id:admin.user_id,title:"New Developer Partner lead",body:"A Developer Partner registered a new business lead: "+business+". Review it in the Partner Leads pipeline.",channel:"in_app"})));
     return json({ok:true,lead:data});
   }
 
@@ -643,9 +645,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const leadId=String(input.lead_id||"");
     const status=String(input.status||"");
     if(!leadId||!["new","contacted","qualified","converted","closed"].includes(status))return json({error:"Invalid lead status"},400);
-    const {data,error}=await privateDb.from("partner_leads").update({status}).eq("id",leadId).select("id,status").maybeSingle();
+    const {data,error}=await privateDb.from("partner_leads").update({status}).eq("id",leadId).select("id,status,partner_id,business_name").maybeSingle();
     if(error||!data)return json({error:error?.message||"Lead not found"},404);
     await audit("admin.partner_lead_status_updated","partner_lead",leadId,{status});
+    await db.from("notifications").insert({user_id:data.partner_id,title:"Lead status updated",body:"Your DEVPAGES lead for "+data.business_name+" is now marked "+status+".",channel:"in_app"});
     return json({ok:true,lead:data});
   }
 
