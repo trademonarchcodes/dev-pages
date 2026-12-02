@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#070b14"><title>Your account | DEVPAGES</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/auth.css?v=member-rebuild-20261202-5"></head><body><main class="dash-shell dev-workspace" id="private-dashboard">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#070b14"><title>Your account | DEVPAGES</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/auth.css?v=zero-empty-states-20261202-6"></head><body><main class="dash-shell dev-workspace" id="private-dashboard">
 <div class="mobile-workbar"><button class="workspace-menu-toggle" id="workspace-menu-toggle" type="button" aria-label="Open dashboard navigation" aria-expanded="false">☰</button><a href="/" class="workspace-mobile-brand"><img src="/assets/devpages-logo.png" alt="DEVPAGES"></a><button class="workspace-mobile-signout" id="mobile-signout-button" type="button">Sign out</button></div>
 <div class="workspace-overlay" id="workspace-overlay"></div>
 <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Dashboard navigation">
@@ -20,10 +20,10 @@
 <section class="dashboard-view is-current" data-dashboard-view="overview">
 <section class="dash-welcome"><div class="auth-kicker">YOUR WORKSPACE</div><h1>Welcome, <span id="account-name">there</span>.</h1><p>Manage your websites, developer identity and hosting from one place.</p></section>
 <div class="billing-overview-grid member-overview-grid" aria-label="Your account statistics">
-<article class="billing-stat-card"><span class="billing-stat-icon">▣</span><div><small>MY WEBSITES</small><strong id="member-website-count">—</strong><span id="member-website-caption">No website records yet</span></div></article>
-<article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>ACTIVE WEBSITES</small><strong id="member-active-website-count">—</strong><span>Live on DEVPAGES hosting</span></div></article>
-<article class="billing-stat-card"><span class="billing-stat-icon">⌕</span><div><small>CUSTOM DOMAIN ORDERS</small><strong id="member-custom-domain-count">—</strong><span id="member-custom-domain-caption">No custom domain orders yet</span></div></article>
-<article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="member-total-paid">—</strong><span id="member-payment-caption">No payment records yet</span></div></article>
+<article class="billing-stat-card"><span class="billing-stat-icon">▣</span><div><small>MY WEBSITES</small><strong id="member-website-count">0</strong><span id="member-website-caption">No website records yet</span></div></article>
+<article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>ACTIVE WEBSITES</small><strong id="member-active-website-count">0</strong><span>Live on DEVPAGES hosting</span></div></article>
+<article class="billing-stat-card"><span class="billing-stat-icon">⌕</span><div><small>CUSTOM DOMAIN ORDERS</small><strong id="member-custom-domain-count">0</strong><span id="member-custom-domain-caption">No custom domain orders yet</span></div></article>
+<article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="member-total-paid">₦0</strong><span id="member-payment-caption">No payment records yet</span></div></article>
 </div>
 <section class="dash-card" id="hosting-setup-screen" hidden style="margin-top:22px"><small>HOSTING CONNECTION</small><h2>Connect to DEVPAGES Managed Hosting</h2><p>Your DEVPAGES account is ready, but managed hosting is not available yet. DEVPAGES manages everything behind the scenes. You do not need a separate hosting account.</p><span class="dash-status" id="hosting-connection-status">Waiting for DEVPAGES hosting connection</span><button class="auth-submit" id="retry-hosting-check" type="button" style="margin-top:16px">Check connection again ↻</button></section>
 <div class="dash-grid" id="account-overview-grid"><article class="dash-card"><small>ACCOUNT</small><h2>Profile</h2><p id="account-email">Account details</p><span class="dash-status" id="account-status">Account ready</span></article><article class="dash-card"><small>HOSTING</small><h2>DEVPAGES Managed Hosting</h2><p>Your websites are hosted and managed securely by DEVPAGES.</p><span class="dash-status" id="cloudflare-status">Platform hosting connection</span></article><article class="dash-card" id="projects-card" hidden><small>PROJECTS</small><h2>Your websites</h2><p>Your website projects and hosting details appear here.</p><span class="dash-status" id="project-status">Hosting access locked</span></article></div>
@@ -62,9 +62,9 @@
     <button type="button" class="billing-refresh-button" id="refresh-payment-history">↻ Refresh</button>
   </div>
   <section class="billing-overview-grid" aria-label="Payment overview">
-    <article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="billing-total-paid">—</strong><span>Successful payments</span></div></article>
-    <article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>SUCCESSFUL</small><strong id="billing-success-count">—</strong><span>Confirmed transactions</span></div></article>
-    <article class="billing-stat-card"><span class="billing-stat-icon">◷</span><div><small>PENDING</small><strong id="billing-pending-count">—</strong><span>Awaiting confirmation</span></div></article>
+    <article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="billing-total-paid">₦0</strong><span>Successful payments</span></div></article>
+    <article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>SUCCESSFUL</small><strong id="billing-success-count">0</strong><span>Confirmed transactions</span></div></article>
+    <article class="billing-stat-card"><span class="billing-stat-icon">◷</span><div><small>PENDING</small><strong id="billing-pending-count">0</strong><span>Awaiting confirmation</span></div></article>
   </section>
   <section class="dash-card billing-history-panel" id="payments-section">
     <div class="billing-history-heading"><div><small>TRANSACTION RECORDS</small><h2>Payment history</h2><p>Your recent setup and renewal payments.</p></div><span class="billing-secure-label"><i></i> Secure records</span></div>
@@ -199,4 +199,4 @@
     }).finally(function(){ clearTimeout(timer); });
   })();
 })();
-</script><script type="module" src="/account-auth.js?v=member-rebuild-20261202-5"></script><script type="module" src="/partner-dashboard.js?v=20261202-2"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
+</script><script type="module" src="/account-auth.js?v=zero-empty-states-20261202-6"></script><script type="module" src="/partner-dashboard.js?v=20261202-2"></script><script type="module" src="/domain-centre.js?v=members-data-20261202-2"></script></body></html>
