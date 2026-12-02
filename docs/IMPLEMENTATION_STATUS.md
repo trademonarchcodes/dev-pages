@@ -62,9 +62,15 @@
 - [x] Phase 4 implementation and automated build validation complete. Full role-by-role acceptance checks remain deferred to the final integrated test session.
 
 ## Phase 5 — Final preparation
-- [ ] Review server-side authorization, RLS boundaries, input validation, rate limiting and audit coverage; fix any code-level gaps found.
-- [ ] Confirm provider configuration checklist and deployment/rollback instructions without enabling live payments.
-- [ ] Consolidate operational documentation, backup/restore procedure and release checklist.
+- [x] Reviewed the server-side role checks, private-schema boundary, user/project ownership checks, ZIP path and extraction limits, payment verification and signed webhook handling.
+- [x] Added atomic database-backed rate limits to authenticated `platform-api`: 180 requests per user per minute globally and 40 per user/action per minute; fail-closed on limiter errors.
+- [x] Added private rate-limit storage and a restricted `service_role`-only SQL function; applied the migration to the connected Supabase project.
+- [x] Deployed `platform-api` version 18 with JWT verification enabled and the new rate-limit checks.
+- [x] Reviewed Supabase security advisors: no warning-level finding was returned; 28 informational RLS-without-policy findings relate to service-role-only private tables and are expected under this architecture.
+- [x] Added provider configuration, backup/restore, deployment/rollback and release checklists in `docs/PHASE5_OPERATIONS.md`.
+- [ ] Review audit coverage and complete a separate backup/restore drill before launch.
+- [ ] Configure outstanding provider secrets, OAuth callback, Paystack webhook and daily billing schedule securely; keep live payments disabled until sandbox acceptance.
+- [ ] Reconcile all repository migration files with the live Supabase migration history.
 - [ ] Freeze feature development and tag a release candidate after all implementation gates are satisfied.
 - [ ] Full integrated acceptance suite across all roles and failure cases — run once after Phases 1–5 implementation is complete.
 
