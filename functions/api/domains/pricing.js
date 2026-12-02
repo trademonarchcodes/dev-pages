@@ -13,7 +13,12 @@ export async function onRequestGet({ request, env }) {
       try { return [tld, await fetchHostingerDomainPrice(env, tld)]; }
       catch (error) { return [tld, { tld, available_for_checkout: false, note: error.message }]; }
     }));
-    return json({ prices: Object.fromEntries(entries), markup_ngn: 5000, exchange_rate: 1500, refreshed_at: new Date().toISOString() });
+    const customerPrices = Object.fromEntries(entries.map(([tld, price]) => {
+      if (!price || price.first_year_ngn == null) return [tld, price];
+      const { supplier_first_year_usd, supplier_renewal_usd, markup_ngn, ...customerPrice } = price;
+      return [tld, customerPrice];
+    }));
+    return json({ prices: customerPrices, exchange_rate: 1500, refreshed_at: new Date().toISOString() });
   } catch (error) {
     return json({ error: error.message || "Could not refresh domain prices." }, 502);
   }
