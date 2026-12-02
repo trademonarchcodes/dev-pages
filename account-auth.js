@@ -907,6 +907,8 @@ async function loadBillingStatus(user) {
     }
     for (const domain of payload.domains) {
       const card = document.createElement("article"); card.className = "dash-card";
+      card.dataset.domainId = domain.id || "";
+      card.dataset.domainStatus = domain.status || "";
       card.dataset.cloudAccount = domain.cloudflare_account_id || "";
       const heading = document.createElement("h3"); heading.textContent = domain.hostname;
       const cloudName = (payload.hosting_accounts || []).find(a => a.account_id === domain.cloudflare_account_id)?.label || "Assigned DevCloud";
@@ -1005,6 +1007,9 @@ async function loadBillingStatus(user) {
         card.append(countdown);
       } else if (domain.expires_at) {
         countdown.textContent = (domain.is_expired ? "Subscription expired" : domain.days_remaining + " day(s) remaining") + " · Expires " + new Date(domain.expires_at).toLocaleDateString();
+        card.append(countdown);
+      } else if (domain.status === "provisioning") {
+        countdown.textContent = "Hosting address created · ready for your first website upload";
         card.append(countdown);
       } else {
         countdown.textContent = "Awaiting setup payment";
@@ -1543,12 +1548,20 @@ async function loadMemberDomainOrders(user) {
   };
   renderState("No custom domain orders yet", "Custom domains you purchase through Domain Centre will appear here.");
   try {
-    const { data } = await getAccountSession();
-    const token = data?.session?.access_token;
+    // Use the already-persisted JWT directly for this read-only panel.
+    // Calling the SDK session refresh first can consume 8 seconds before the
+    // API request even starts, which made the panel appear to spin forever.
+    let savedSession = readSavedAccountSession();
+    if (!savedSession?.access_token ||
+        (savedSession.expires_at && savedSession.expires_at * 1000 <= Date.now() + 15000)) {
+      const refreshed = await getAccountSession();
+      savedSession = refreshed.data?.session;
+    }
+    const token = savedSession?.access_token;
     if (!token) throw new Error("Your sign-in session has expired. Please sign in again.");
     const { response, payload } = await fetchAccountJson("/api/domain-orders/list", {
       headers: { Authorization: "Bearer " + token }
-    }, 10000);
+    }, 9000);
     if (!response.ok) throw new Error(payload.error || "Your domain orders could not be loaded.");
     const orders = Array.isArray(payload.orders) ? payload.orders : [];
     root.replaceChildren();
