@@ -686,7 +686,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:project}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
     if(!project||project.owner_id!==userId)return json({error:"Project not found"},404);
     const {data:archive,error:archiveError}=await db.storage.from("website-source-archives").download(path);
-    if(archiveError||!archive||archive.size!==size)return json({error:"Uploaded ZIP object is missing or its size does not match"},400);\n    const {data,error}=await privateDb.from("website_uploads").insert({
+    if(archiveError||!archive||archive.size!==size)return json({error:"Uploaded ZIP object is missing or its size does not match"},400);
+    const {data,error}=await privateDb.from("website_uploads").insert({
       project_id:projectId,uploaded_by:userId,storage_path:path,original_filename:filename,
       file_size_bytes:size,status:"uploaded"
     }).select("id,status").single();
