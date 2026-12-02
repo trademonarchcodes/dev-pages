@@ -2,15 +2,15 @@
 // The account page already maintains the authenticated session in browser storage.
 const AUTH_STORAGE_KEY = "sb-xkkczzhjffocfywjlukr-auth-token";
 const readStoredSession = () => {
-  for (const storage of [window.localStorage, window.sessionStorage]) {
+  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
     try {
-      const raw = storage.getItem(AUTH_STORAGE_KEY);
+      const raw = getStorage().getItem(AUTH_STORAGE_KEY);
       if (!raw) continue;
       const saved = JSON.parse(raw);
-      const session = saved && (saved.currentSession || saved);
+      const session = saved && (saved.currentSession || saved.session || saved);
       if (session && session.access_token) return session;
     } catch (error) {
-      console.warn("Could not read saved DEVPAGES session from browser storage.", error);
+      console.warn("DEVPAGES session storage area unavailable.", error);
     }
   }
   return null;
