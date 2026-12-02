@@ -34,43 +34,57 @@ async function getAccountSession() {
     ]).finally(() => clearTimeout(timer));
   };
   const saved = readSavedAccountSession();
-  const savedIsUsable = Boolean(saved?.access_token &&
-    (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 30000));
-  // Use a valid persisted JWT immediately; the protected API verifies it on
-  // every request. Only ask the SDK to refresh when the token is near expiry.
-  if (savedIsUsable && (!saved.expires_at || saved.expires_at * 1000 > Date.now() + 60000)) {
+  const isUsable = session => Boolean(session?.access_token &&
+    (!session.expires_at || Number(session.expires_at) * 1000 > Date.now() + 30000));
+  if (isUsable(saved) && (!saved.expires_at || Number(saved.expires_at) * 1000 > Date.now() + 60000)) {
     return { data: { session: saved }, error: null };
   }
-  let result;
-  try {
-    result = await withTimeout(
-      supabase.auth.getSession(),
-      "Session check timed out. Please reload and sign in again."
-    );
-  } catch (error) {
-    // A valid persisted session can still authenticate server-side APIs when
-    // the browser SDK's storage lock or network lookup stalls.
-    if (savedIsUsable) return { data: { session: saved }, error: null };
-    throw error;
-  }
-  if (result.error) {
-    if (savedIsUsable) return { data: { session: saved }, error: null };
-    throw result.error;
-  }
-  const session = result.data?.session;
-  if (!session && savedIsUsable) return { data: { session: saved }, error: null };
-  if (session?.expires_at && session.expires_at * 1000 <= Date.now() + 60000) {
+
+  // Refresh directly through Supabase Auth REST as a fallback. This avoids
+  // making an expired member session depend on loading the browser SDK CDN.
+  if (saved?.refresh_token) {
     try {
-      const refreshed = await withTimeout(
-        supabase.auth.refreshSession(),
-        "Session refresh timed out. Please sign in again."
-      );
-      if (refreshed.error) throw refreshed.error;
-      return refreshed;
-    } catch (error) {
-      if (savedIsUsable) return { data: { session: saved }, error: null };
-      throw error;
+      const response = await withTimeout(fetch(
+        "https://xkkczzhjffocfywjlukr.supabase.co/auth/v1/token?grant_type=refresh_token",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN"
+          },
+          body: JSON.stringify({ refresh_token: saved.refresh_token }),
+          cache: "no-store"
+        }
+      ), "Your secure session refresh timed out. Please check your connection.");
+      const refreshed = await response.json().catch(() => ({}));
+      if (response.ok && refreshed.access_token && refreshed.refresh_token && refreshed.user) {
+        const nextSession = {
+          access_token: refreshed.access_token,
+          token_type: refreshed.token_type || "bearer",
+          expires_in: refreshed.expires_in,
+          expires_at: refreshed.expires_at || Math.floor(Date.now() / 1000) + Number(refreshed.expires_in || 3600),
+          refresh_token: refreshed.refresh_token,
+          user: refreshed.user
+        };
+        try { window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
+        try { window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession)); } catch {}
+        return { data: { session: nextSession }, error: null };
+      }
+      if (!response.ok) throw new Error(refreshed.msg || refreshed.message || refreshed.error_description || "Your saved session could not be refreshed.");
+    } catch (refreshError) {
+      if (!isUsable(saved)) throw refreshError;
     }
+  }
+
+  if (isUsable(saved)) return { data: { session: saved }, error: null };
+  const result = await withTimeout(
+    (await ensureSupabaseClient()).auth.getSession(),
+    "Session check timed out. Please sign in again."
+  );
+  if (result.error) throw result.error;
+  const session = result.data?.session;
+  if (!session?.access_token || !session?.user) {
+    throw new Error("No active sign-in session was found. Please sign in again; your account and records are unchanged.");
   }
   return result;
 }
