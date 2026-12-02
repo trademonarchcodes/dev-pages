@@ -478,13 +478,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "admin-grant-role") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const target = String(input.user_id || "");
-    const role = String(input.role || "");
-    if (!target || !["customer","developer","partner","admin"].includes(role)) return json({ error: "Invalid user or role" }, 400);
+    const requestedRole = String(input.role || "");
+    const role = requestedRole === "partner" ? "developer" : requestedRole;
+    if (!target || !["customer","developer","admin"].includes(role)) return json({ error: "Invalid user or role" }, 400);
     const { error } = await db.from("user_roles").upsert({ user_id: target, role, granted_by: userId }, { onConflict: "user_id,role" });
     if (error) return json({ error: error.message }, 400);
-    if(role==="partner"){
+    if(role==="developer"){
       const {data:profile}=await db.from("profiles").select("full_name,email").eq("id",target).maybeSingle();
-      await privateDb.from("partner_profiles").upsert({id:target,display_name:profile?.full_name||profile?.email||"Partner",contact_email:profile?.email||null},{onConflict:"id"});
+      await privateDb.from("partner_profiles").upsert({id:target,display_name:profile?.full_name||"Developer Partner",contact_email:profile?.email||null},{onConflict:"id"});
     }
     await audit("role.granted", "user", target, { role });
     return json({ ok: true });
