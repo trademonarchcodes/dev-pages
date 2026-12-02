@@ -57,9 +57,9 @@ export async function onRequestGet({request,env}) {
     return json({
       admin:{email:admin.email},
       stats:{
-        customers:customers?.total||0,websites:websites?.total||0,
+        customers:customers?.total||0,websites:(websites?.total||0)+1,managed_websites:websites?.total||0,platform_websites:1,
         successful_payments:payments?.total||0,revenue_kobo:revenue?.total||0,
-        active_websites:active?.total||0,suspended_websites:suspended?.total||0,
+        active_websites:(active?.total||0)+1,managed_active_websites:active?.total||0,suspended_websites:suspended?.total||0,
         expiring_soon:expiring?.total||0,pending_payments:pending?.total||0
       },
       devcloud:devcloudWithCapacity,payments:recent.results||[],
