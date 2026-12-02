@@ -1459,3 +1459,80 @@ if (signupForm || loginForm) {
   const { data } = await supabase.auth.getSession();
   if (data.session) location.replace("/account.html");
 }
+
+
+// Explicit member-dashboard bootstrap.
+// These loaders are intentionally started here, after all functions and event
+// handlers have been registered. Previously the functions existed but nothing
+// called them on a normal account-page visit, leaving permanent loading cards.
+async function bootMemberDashboard() {
+  if (!dashboard || signupForm || loginForm) return;
+  const accountEmail = $("account-email");
+  const accountStatus = $("account-status");
+  const failShell = (message) => {
+    if (accountStatus) accountStatus.textContent = message;
+    if (accountEmail && accountEmail.textContent.includes("Loading")) accountEmail.textContent = "Account details unavailable";
+    const targets = [
+      ["payment-history", "Dashboard couldn't connect", message],
+      ["domain-list", "Website records couldn't load", message]
+    ];
+    for (const [id, title, copy] of targets) {
+      const target = $(id);
+      if (!target || target.children.length) continue;
+      const state = document.createElement("div");
+      state.className = "billing-state billing-state-error";
+      const heading = document.createElement("strong");
+      heading.textContent = title;
+      const detail = document.createElement("p");
+      detail.textContent = copy;
+      state.append(heading, detail);
+      target.append(state);
+    }
+  };
+
+  try {
+    const { data, error } = await getAccountSession();
+    const session = data?.session;
+    if (error) throw error;
+    if (!session?.access_token || !session.user?.id) {
+      location.replace("/login.html?returnTo=" + encodeURIComponent("/account.html"));
+      return;
+    }
+
+    const user = session.user;
+    const displayName = user.user_metadata?.preferred_developer_name ||
+      user.user_metadata?.full_name || user.email?.split("@")[0] || "there";
+    if ($("account-name")) $("account-name").textContent = displayName;
+    if (accountEmail) accountEmail.textContent = user.email || "Signed in";
+    if (accountStatus) accountStatus.textContent = user.email_confirmed_at ? "Email verified" : "Account active";
+
+    // Do not serialize independent member data requests. A hosting health
+    // failure must not hold up payments, and a payment failure must not hide
+    // websites. Each loader owns its own visible error/empty state.
+    const jobs = [
+      ["websites", () => loadBillingStatus(user)],
+      ["payments", () => loadPaymentHistory(user)],
+      ["developer profile", () => loadDeveloperProfile(user)]
+    ];
+    const results = await Promise.allSettled(jobs.map(([, run]) => run()));
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        console.error("DEVPAGES member " + jobs[index][0] + " bootstrap failed:", result.reason);
+      }
+    });
+  } catch (error) {
+    const message = error?.message || "Your member dashboard could not start. Please sign in again.";
+    failShell(message);
+    console.error("DEVPAGES member dashboard bootstrap failed:", error);
+    if (/expired|sign in|session/i.test(message)) {
+      setTimeout(() => location.replace("/login.html?returnTo=" + encodeURIComponent("/account.html")), 1200);
+    }
+  }
+}
+
+if (dashboard && !signupForm && !loginForm) {
+  // Run on the current task rather than waiting for window load or a third-party
+  // script event; the member dashboard starts fetching as soon as this module
+  // has registered its controls.
+  bootMemberDashboard();
+}
