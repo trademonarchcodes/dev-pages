@@ -66,11 +66,12 @@
 - [x] Added atomic database-backed rate limits to authenticated `platform-api`: 180 requests per user per minute globally and 40 per user/action per minute; fail-closed on limiter errors.
 - [x] Added private rate-limit storage and a restricted `service_role`-only SQL function; applied the migration to the connected Supabase project.
 - [x] Deployed `platform-api` version 18 with JWT verification enabled and the new rate-limit checks.
-- [x] Reviewed Supabase security advisors: no warning-level finding was returned; 28 informational RLS-without-policy findings relate to service-role-only private tables and are expected under this architecture.
+- [x] Reviewed Supabase security advisors: no warning-level finding was returned; latest scan shows 29 informational RLS-without-policy findings on service-role-only private tables (including the new rate-limit table). These are informational and expected under the private-schema access model.
 - [x] Added provider configuration, backup/restore, deployment/rollback and release checklists in `docs/PHASE5_OPERATIONS.md`.
-- [ ] Review audit coverage and complete a separate backup/restore drill before launch.
-- [ ] Configure outstanding provider secrets, OAuth callback, Paystack webhook and daily billing schedule securely; keep live payments disabled until sandbox acceptance.
-- [ ] Reconcile all repository migration files with the live Supabase migration history.
+- [x] Latest GitHub Actions workflow run #102 completed successfully for commit `3c53d6279fded7884eecdb9c4ca8a68b6a02af5d` (`npm run build`).
+- [ ] Review audit coverage and complete a separate backup/restore drill before launch (requires a separate safe restore target; not run against the live project).
+- [ ] Configure outstanding provider secrets, OAuth callback, Paystack webhook and daily billing schedule securely; these require owner-supplied provider credentials and dashboard configuration. Keep live payments disabled until sandbox acceptance.
+- [ ] Reconcile all repository migration files with the live Supabase migration history. The Phase 5 limiter is present in the live history as `20261202144650 / phase_five_api_rate_limits`, while the repository filename currently carries `20261202180000`; other migration filenames also need a full version-by-version comparison before this gate can be cleared.
 - [ ] Freeze feature development and tag a release candidate after all implementation gates are satisfied.
 - [ ] Full integrated acceptance suite across all roles and failure cases — run once after Phases 1–5 implementation is complete.
 
