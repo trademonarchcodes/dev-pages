@@ -733,8 +733,8 @@ async function loadBillingStatus(user) {
       ? activeMemberDomains.length + " active · " + liveMemberDomains.length + " total"
       : "No website records yet";
     if ($("member-active-website-count")) $("member-active-website-count").textContent = String(activeMemberDomains.length);
-    if ($("member-custom-domain-count")) $("member-custom-domain-count").textContent = String(payload.domain_order_summary?.registered_count ?? 0);
-    if ($("member-custom-domain-caption")) $("member-custom-domain-caption").textContent = Number(payload.domain_order_summary?.total_count || 0) + " total domain order(s)";
+    if ($("member-custom-domain-count")) $("member-custom-domain-count").textContent = String(payload.domain_order_summary?.total_count ?? 0);
+    if ($("member-custom-domain-caption")) $("member-custom-domain-caption").textContent = Number(payload.domain_order_summary?.registered_count || 0) + " registered";
     const websitesEmpty = $("websites-empty-state");
     if (websitesEmpty) {
       // Hosting health controls live management actions, not access to a
