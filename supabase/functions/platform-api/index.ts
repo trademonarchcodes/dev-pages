@@ -594,7 +594,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       form.append("manifest", JSON.stringify(manifest));
       form.append("branch", "main");
       const deployed = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments", "POST", form);
-      const pagesSubdomain = String(cfProject.subdomain || (project.slug + ".pages.dev"));\n      const pagesUrl = pagesSubdomain.startsWith("http") ? pagesSubdomain : "https://" + pagesSubdomain;
+      const pagesSubdomain = String(cfProject.subdomain || (project.slug + ".pages.dev"));
+      const pagesUrl = pagesSubdomain.startsWith("http") ? pagesSubdomain : "https://" + pagesSubdomain;
       const deploymentUrl = String(deployed.url || pagesUrl);
       const { error: saveError } = await db.from("website_projects").update({
         cloudflare_project_id: cfProject.id || project.cloudflare_project_id, pages_url: pagesUrl
