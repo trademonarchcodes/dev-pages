@@ -68,11 +68,26 @@ const markup=(id)=>{
  try{
  const {data:{session}}=await supabase.auth.getSession();
  if(!session)throw new Error("Sign in to view live registrar prices.");
- const response=await fetch("/api/domains/pricing",{headers:{Authorization:"Bearer "+session.access_token}});
- const data=await response.json();
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),12000);
+ let response,data;
+ try{
+  response=await fetch("/api/domains/pricing",{headers:{Authorization:"Bearer "+session.access_token},cache:"no-store",signal:controller.signal});
+  data=await response.json();
+ }finally{clearTimeout(timer);}
  if(!response.ok)throw new Error(data.error||"Could not refresh registrar prices.");
  Object.assign(livePrices,data.prices||{});
- }catch(error){["com","net","org","online","shop"].forEach(tld=>{const p=root.querySelector('[data-price="'+tld+'"]');if(p)p.textContent="Price unavailable";const n=root.querySelector('[data-renewal="'+tld+'"]');if(n)n.textContent=error.message;});}
+ root.querySelector("[data-retry-prices]")?.remove();
+ }catch(error){
+ ["com","net","org","online","shop"].forEach(tld=>{const p=root.querySelector('[data-price="'+tld+'"]');if(p)p.textContent="Price unavailable";const n=root.querySelector('[data-renewal="'+tld+'"]');if(n)n.textContent=error.name==="AbortError"?"Price request timed out.":error.message;});
+ let retry=root.querySelector("[data-retry-prices]");
+ if(!retry){
+  retry=document.createElement("button");retry.type="button";retry.className="dc-action";retry.dataset.retryPrices="1";retry.textContent="Retry live prices ↻";
+  root.querySelector(".dc-pricing-head")?.append(retry);
+ }
+ retry.disabled=false;
+ retry.onclick=async()=>{retry.disabled=true;retry.textContent="Refreshing…";await refreshPrices();if(retry.isConnected){retry.disabled=false;retry.textContent="Retry live prices ↻";}};
+ }
  renderPrices();
  };
  root.querySelectorAll("[data-currency]").forEach(b=>b.addEventListener("click",()=>{currency=b.dataset.currency;renderPrices();}));
