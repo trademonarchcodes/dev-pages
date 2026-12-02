@@ -57,7 +57,11 @@ Deno.serve(async (req: Request) => {
   const eventType = String(event.event || "");
   const data = event.data || {};
   const reference = String(data.reference || "");
-  const eventKey = eventType + ":" + (reference || await sha256(raw));
+  const refundReference = String(data.refund_reference || "");
+  const transactionReference = String(data.transaction_reference || "");
+  const eventKey = eventType + ":" + (eventType.startsWith("refund.")
+    ? (refundReference || (transactionReference + ":" + String(data.amount || "")) || await sha256(raw))
+    : (reference || await sha256(raw)));
   const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const privateDb = db.schema("private");
 
@@ -105,13 +109,22 @@ Deno.serve(async (req: Request) => {
           }
         }
       }
-    } else if (eventType.startsWith("refund.") && reference) {
+    } else if (eventType.startsWith("refund.")) {
       if(eventType === "refund.processed") {
-        const {error}=await privateDb.rpc("process_paystack_refund",{p_reference:reference});
+        const {error}=await privateDb.rpc("process_paystack_refund",{
+          p_refund_reference:refundReference||null,
+          p_transaction_reference:transactionReference||String(data.transaction?.reference||"")||null,
+          p_amount_minor:Number(data.amount||0)
+        });
         if(error)return reply({error:"Refund ledger processing failed: "+error.message},500);
       } else {
         const status = eventType === "refund.failed" ? "failed" : "pending";
-        await privateDb.from("refunds").update({ status }).eq("provider_reference",reference);
+        if(refundReference){
+          await privateDb.from("refunds").update({status}).eq("provider_reference",refundReference);
+        }else if(transactionReference){
+          const {data:payment}=await privateDb.from("payments").select("id").eq("provider","paystack").eq("provider_reference",transactionReference).maybeSingle();
+          if(payment)await privateDb.from("refunds").update({status}).eq("payment_id",payment.id).eq("amount_minor",Number(data.amount||0)).eq("status","pending");
+        }
       }
     }
 
