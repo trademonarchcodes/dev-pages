@@ -13,7 +13,7 @@ Phase 5 implementation is in progress. Do not enable live payments, invite produ
 - The limiter stores user/action bucket identifiers, not client IP addresses.
 - The `platform-api` function remains JWT-protected.
 
-The limiter is a baseline abuse-control layer, not a replacement for provider-side fraud controls, CAPTCHA on public signup, or tailored limits for future public unauthenticated endpoints.
+The limiter is a baseline abuse-control layer, not a replacement for provider-side fraud controls, CAPTCHA on public signup, or tailored limits for future public unauthenticated endpoints. CI is a source-validation gate only; it does not prove Edge Function deployment, Cloudflare publishing, provider connectivity or browser acceptance.
 
 ## Provider configuration checklist
 
@@ -69,8 +69,8 @@ Do not switch Paystack to live credentials until sandbox acceptance, reconciliat
 
 ## Release checklist
 
-- [x] Latest GitHub Actions build passes (workflow run #102, commit `3c53d6279fded7884eecdb9c4ca8a68b6a02af5d`). The current workflow runs `npm run build`; a separate typecheck command is not configured.
-- [ ] Supabase migration history matches reviewed repository migrations. The live Phase 5 migration version is `20261202144650`, while the checked-in SQL filename is timestamped `20261202180000`; reconcile the complete migration set before release.
+- [x] CI now runs explicit `npm run typecheck` and `npm run build` steps with read-only repository permissions, concurrency cancellation and a 15-minute job timeout. The first run after this workflow change must pass before release.
+- [ ] Supabase migration history matches reviewed repository migrations. The live database records 25 migrations while the repository contains 23 SQL files. Two live baseline migrations (`20261127072945_create_developer_profiles`, `20261201095643_partner_evidence_storage`) are absent from the current repository directory. Multiple later SQL files use different timestamps/names from their applied live counterparts (for example, live `20261202144650_phase_five_api_rate_limits` vs repository `20261202180000_phase_five_api_rate_limits`). Preserve applied history; reconcile by restoring an auditable baseline/manifest and verifying SQL hashes before any future migration deployment.
 - [x] Security advisor reviewed: no warning-level findings; 29 informational private-schema RLS-without-policy findings are present and are expected for service-role-only tables. Recheck after schema changes.
 - [ ] Provider secrets are configured securely; no live Paystack credentials until sandbox acceptance.
 - [ ] Cloudflare and GitHub OAuth provider permissions are least-privilege.
