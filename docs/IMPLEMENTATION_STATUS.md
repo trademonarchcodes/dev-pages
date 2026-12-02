@@ -53,7 +53,7 @@
 - [x] Consolidated Developer Partner workspace (one role, not separate developer and partner roles): lead capture, own projects, assigned client projects, client payment records, remittance tracking and profile.
 - [x] Admin dashboard combines Developer Partner management, lead pipeline, project assignment, hosting, payments, refunds, pricing, remittances, ledger and audit workflows.
 - [x] Dashboard-wide notification centre with unread badge, read state, timestamped activity, automatic read-on-open and periodic refresh.
-- [x] Lead creation notifies administrators; admin lead status changes notify the owning Developer Partner; project assignment notifies the assigned Developer Partner.
+- [x] Administrators can assign DEVPAGES-sourced leads to Developer Partners; self-registered leads are also supported. Lead assignment and status changes notify the owning Developer Partner; new self-registered leads notify administrators.
 - [x] Support information available from every dashboard: WhatsApp +2349135424851 and devlyonofficial@gmail.com.
 - [ ] Final responsive design integration and cross-dashboard visual polish.
 - [ ] Full role-by-role dashboard acceptance checks remain deferred to Phase 5.
