@@ -852,7 +852,7 @@ async function loadBillingStatus(user) {
     const projectsCard = $("projects-card");
     if (projectsCard) projectsCard.hidden = !hostingReady;
     const domainsSection = $("domains-section");
-    if (domainsSection) domainsSection.hidden = !(hostingReady || hasWebsiteHistory);
+    if (domainsSection) domainsSection.hidden = false;
     if (paymentsSection) paymentsSection.hidden = false;
     if (domainForm) {
       for (const control of domainForm.elements) control.disabled = !hostingReady;
@@ -1112,56 +1112,6 @@ async function loadBillingStatus(user) {
         });
         card.append(button);
       }
-      if (domain.status === "active" || domain.status === "provisioning") {
-        const upload = document.createElement("input");
-        upload.type = "file"; upload.accept = ".zip,application/zip"; upload.setAttribute("aria-label","Choose website ZIP");
-        upload.style.cssText = "display:block;margin-top:12px;max-width:100%";
-        upload.addEventListener("change", async () => {
-          const archive = upload.files?.[0]; if (!archive) return;
-          if (archive.size > 12 * 1024 * 1024) { showMessage("ZIP must be 12 MB or smaller.","error"); upload.value=""; return; }
-          try {
-            showMessage("Preparing website files…");
-            const JSZip = (await import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm")).default;
-            const zip = await JSZip.loadAsync(archive);
-            const files = [];
-            let totalBytes = 0;
-            for (const [path, entry] of Object.entries(zip.files)) {
-              const parts = path.split("/");
-              if (entry.dir || path.startsWith("__MACOSX/") || path.endsWith(".DS_Store") || parts.some(part => [".git","node_modules",".wrangler","__MACOSX"].includes(part))) continue;
-              if (parts.some(part => part === ".." || part === ".")) throw new Error("ZIP contains an unsafe file path.");
-              if (path === "_worker.js" || path === "_worker.bundle" || path === "functions" || path.startsWith("functions/")) throw new Error("This ZIP contains a custom Worker or Pages Functions. DEVPAGES ZIP publishing currently supports static websites only.");
-              const blob = await entry.async("blob");
-              if (blob.size > 8 * 1024 * 1024) throw new Error("A website file is larger than 8 MB.");
-              totalBytes += blob.size;
-              if (totalBytes > 13 * 1024 * 1024) throw new Error("Your website files exceed the 13 MB total upload limit.");
-              const base64 = await new Promise((resolve,reject) => {
-                const reader = new FileReader(); reader.onload=()=>resolve(String(reader.result).split(",")[1]); reader.onerror=reject; reader.readAsDataURL(blob);
-              });
-              const ext = path.split(".").pop().toLowerCase();
-              const mimeMap = {html:"text/html; charset=utf-8",htm:"text/html; charset=utf-8",css:"text/css; charset=utf-8",js:"text/javascript; charset=utf-8",mjs:"text/javascript; charset=utf-8",json:"application/json",svg:"image/svg+xml",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",ico:"image/x-icon",txt:"text/plain; charset=utf-8",xml:"application/xml",pdf:"application/pdf",woff:"font/woff",woff2:"font/woff2"};
-              files.push({path,content:base64,content_type:mimeMap[ext]||blob.type||"application/octet-stream"});
-              if (files.length > 1000) throw new Error("ZIP contains more than 1,000 files.");
-            }
-            if (!files.some(file => file.path.toLowerCase() === "index.html")) {
-              const nestedIndex = files.find(file => file.path.toLowerCase().endsWith("/index.html"));
-              const prefix = nestedIndex?.path.split("/")[0];
-              if (!prefix || !files.every(file => file.path.startsWith(prefix + "/"))) throw new Error("Place index.html at the root of your website ZIP, or ZIP one single website folder.");
-              for (const file of files) file.path = file.path.slice(prefix.length + 1);
-            }
-            const homepage = files.find(file => file.path.toLowerCase() === "index.html");
-            if (homepage) homepage.path = "index.html";
-            if (!homepage) throw new Error("Your ZIP must contain an index.html homepage at its root.");
-            const response = await fetch("/api/domains/deploy", {method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({domain_id:domain.id,files})});
-            const result = await response.json();
-            if (!response.ok || !result.success) throw new Error(result.error || "Website publishing failed.");
-            showMessage("Website files uploaded. Your website is being prepared for launch.");
-            await loadBillingStatus(user);
-          } catch(error) { showMessage(error.message || "Could not publish website.","error"); }
-          finally { upload.value=""; }
-        });
-        const uploadLabel=document.createElement("p"); uploadLabel.textContent="Publish or update your website (ZIP, max 12 MB):";
-        card.append(uploadLabel,upload);
-      }
       list.append(card);
     }
     if (cloudMenu) {
@@ -1178,7 +1128,7 @@ async function loadBillingStatus(user) {
       if ($("cloudflare-status")) $("cloudflare-status").textContent = diagnostic;
       if ($("project-status")) $("project-status").textContent = connected ? "Hosting access enabled" : "Hosting connection needs attention";
       if ($("hosting-setup-screen")) $("hosting-setup-screen").hidden = connected;
-      if ($("domains-section")) $("domains-section").hidden = !(connected || hasWebsiteHistory);
+      if ($("domains-section")) $("domains-section").hidden = false;
       if (domainForm) {
         for (const control of domainForm.elements) control.disabled = !connected;
         domainForm.style.opacity = connected ? "1" : ".45";
