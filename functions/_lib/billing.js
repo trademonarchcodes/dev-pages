@@ -11,9 +11,18 @@ export async function getUser(request, env) {
   if (!token) return null;
   const supabaseUrl = env.SUPABASE_URL || DEFAULT_SUPABASE_URL;
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
-  const response = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", { headers: { apikey: publishableKey, Authorization: "Bearer " + token } });
-  if (!response.ok) return null;
-  return response.json();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(supabaseUrl.replace(/\/$/, "") + "/auth/v1/user", {
+      headers: { apikey: publishableKey, Authorization: "Bearer " + token },
+      signal: controller.signal
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 export function isPromoUser() {
   const now = Date.now();
