@@ -69,9 +69,9 @@ Do not switch Paystack to live credentials until sandbox acceptance, reconciliat
 
 ## Release checklist
 
-- [ ] Latest GitHub Actions build and typecheck pass.
-- [ ] Supabase migration history matches reviewed repository migrations.
-- [ ] Security advisor warnings are reviewed; private-schema RLS-without-policy informational findings are expected because those tables are service-role-only.
+- [x] Latest GitHub Actions build passes (workflow run #102, commit `3c53d6279fded7884eecdb9c4ca8a68b6a02af5d`). The current workflow runs `npm run build`; a separate typecheck command is not configured.
+- [ ] Supabase migration history matches reviewed repository migrations. The live Phase 5 migration version is `20261202144650`, while the checked-in SQL filename is timestamped `20261202180000`; reconcile the complete migration set before release.
+- [x] Security advisor reviewed: no warning-level findings; 29 informational private-schema RLS-without-policy findings are present and are expected for service-role-only tables. Recheck after schema changes.
 - [ ] Provider secrets are configured securely; no live Paystack credentials until sandbox acceptance.
 - [ ] Cloudflare and GitHub OAuth provider permissions are least-privilege.
 - [ ] Billing maintenance schedule and webhook configuration are confirmed.
