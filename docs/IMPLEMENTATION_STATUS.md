@@ -43,7 +43,7 @@
 - [x] NGN/USD chart of accounts, balanced journal entries, immutable posted ledger, idempotent payment/refund settlement, provider fee recognition and administrator cost/adjustment entries.
 - [x] Customer billing, admin hosting plans/payments/refunds/ledger, developer finance/remittances, partner profiles and partner lead pipeline interfaces.
 - [x] Customer notifications on successful hosting payments/refunds and grace-period/suspension events.
-- [ ] Configure Paystack test/live credentials, signing secret and merchant currency capabilities.
+- [ ] Configure `PAYSTACK_TEST_SECRET_KEY` in Supabase Edge Function secrets; confirm the live `PAYSTACK_SECRET_KEY` remains configured there. Test checkout fails closed until the test secret exists.
 - [ ] Configure the daily Supabase scheduled invocation for `billing-maintenance`.
 - [ ] End-to-end payment, webhook, refund and subscription failure testing after test credentials are configured.
 - [x] GitHub Actions production build and TypeScript validation passed on the latest Phase 3 dashboard changes.
@@ -65,10 +65,10 @@
 - [x] Reviewed the server-side role checks, private-schema boundary, user/project ownership checks, ZIP path and extraction limits, payment verification and signed webhook handling.
 - [x] Added atomic database-backed rate limits to authenticated `platform-api`: 180 requests per user per minute globally and 40 per user/action per minute; fail-closed on limiter errors.
 - [x] Added private rate-limit storage and a restricted `service_role`-only SQL function; applied the migration to the connected Supabase project.
-- [x] Deployed `platform-api` version 29 with JWT verification enabled, database-backed rate limits and the isolated designated test-account payment workflows.
+- [x] Deployed `platform-api` version 31 with JWT verification enabled, database-backed rate limits and account-specific Paystack credential selection.
 - [x] Reviewed Supabase security advisors: no warning-level finding was returned; latest scan shows 29 informational RLS-without-policy findings on service-role-only private tables (including the new rate-limit table). These are informational and expected under the private-schema access model.
 - [x] Added provider configuration, backup/restore, deployment/rollback and release checklists in `docs/PHASE5_OPERATIONS.md`.
-- [x] Implemented the exact-email test account `trademonarchofficial@gmail.com`: hosting payments settle through a server-only simulated path, Developer Partner applications are approved through a separate test path, and test refunds never call Paystack. Test flags are persisted internally and omitted from the Admin billing API response; `devlyonofficial@gmail.com` remains the separate Admin identity.
+- [x] Updated the exact-email test account `trademonarchofficial@gmail.com` to initialize and verify real Paystack test-mode transactions using `PAYSTACK_TEST_SECRET_KEY`; verified hosting payments use the isolated server-only test settlement path, Developer Partner applications activate only after test transaction verification, and Admin refunds for test transactions use the test API credentials. The live key remains the default for every other account. Test flags remain internal; `devlyonofficial@gmail.com` remains the separate Admin identity.
 - [x] Marked test-account orders and Developer Partner client-payment records with `is_test`; payment, application, refund and client-payment records remain individually identifiable for later selective cleanup.
 - [x] CI workflow upgraded to run explicit TypeScript validation and production build, with least-privilege read permissions and concurrency control. Confirm the latest workflow result before release.
 - [ ] Review audit coverage and complete a separate backup/restore drill before launch (requires a separate safe restore target; not run against the live project).
@@ -80,7 +80,7 @@
 
 ## Configuration and release gates
 - Browser only receives `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
-- Configure `BOOTSTRAP_ADMIN_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, `DEVPAGES_APP_URL`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `PAYSTACK_ENABLED_CURRENCIES` and `BILLING_CRON_SECRET` in Supabase Edge Function secrets before using the corresponding flows.
+- Configure `BOOTSTRAP_ADMIN_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_STATE_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, `DEVPAGES_APP_URL`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_TEST_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `PAYSTACK_ENABLED_CURRENCIES` and `BILLING_CRON_SECRET` in Supabase Edge Function secrets before using the corresponding flows.
 - Server secrets must be configured in Supabase Edge Function secrets; never commit provider credentials.
 - No customer website deployment, external domain purchase or live payment has been initiated. The existing DEVPAGES Cloudflare Pages project is connected to GitHub `main` and automatically builds pushed commits.
 - `main` is now the working implementation branch. Cloudflare publishing remains a separate release action.
