@@ -29,26 +29,39 @@ export async function onRequestPost({ request, env }) {
       });
     }
 
-    // Allocate new projects to the first active DevCloud with capacity.
-    // Existing projects retain their saved cloudflare_account_id and are never migrated.
+    // Cloudflare's 100-project limit applies to the entire account, including
+    // DEVPAGES itself and projects created outside this dashboard. Check the
+    // live Pages count instead of counting only DEVPAGES database rows.
     const accountsResult = await env.DB.prepare(
       "SELECT id, label, account_id, is_default, created_at FROM devcloud_accounts WHERE status='active' ORDER BY is_default DESC, created_at ASC"
     ).all();
     const accounts = accountsResult.results || [];
     let selected = null;
+    let tokens = null;
     for (const account of accounts) {
-      const usage = await env.DB.prepare(
-        "SELECT COUNT(*) AS total FROM managed_domains WHERE cloudflare_account_id=? AND deleted_at IS NULL"
-      ).bind(account.account_id).first();
-      if (Number(usage?.total || 0) < 100) { selected = account; break; }
+      const access = await getCloudflareAccessToken(env, user.id, account.account_id);
+      if (!access?.tokens?.access_token) continue;
+      const projectsResponse = await fetch(
+        "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account.account_id) + "/pages/projects?per_page=1",
+        { headers: { Authorization: "Bearer " + access.tokens.access_token, Accept: "application/json" } }
+      );
+      const projectsData = await projectsResponse.json().catch(() => ({}));
+      if (!projectsResponse.ok || !projectsData.success || !projectsData.result_info ||
+          !Number.isFinite(Number(projectsData.result_info.total_count))) {
+        throw new Error("DEVPAGES could not verify the live Pages project capacity for " + account.label + ". Please try again shortly.");
+      }
+      if (Number(projectsData.result_info.total_count) < 100) {
+        selected = account;
+        tokens = access.tokens;
+        break;
+      }
     }
     if (!selected) {
       return json({ error: accounts.length
-        ? "All connected hosting accounts have reached their 100-project limit. DEVPAGES will make more hosting capacity available soon."
+        ? "All connected hosting accounts have reached Cloudflare's 100-project limit. DEVPAGES will make more hosting capacity available soon."
         : "DEVPAGES hosting is temporarily unavailable. Please contact support." }, 503);
     }
     const accountId = selected.account_id;
-    const {tokens} = await getCloudflareAccessToken(env, user.id, accountId);
     const cf = await fetch("https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) + "/pages/projects", {
       method: "POST",
       headers: { Authorization: "Bearer " + tokens.access_token, "Content-Type": "application/json" },
