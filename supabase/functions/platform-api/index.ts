@@ -828,10 +828,58 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, domain: data, note: "Domain request recorded. Registration and renewals are handled manually through Hostinger." });
   }
 
+  if (action === "link-pages-custom-domain" || action === "refresh-pages-custom-domain") {
+    const domainId = String(input.domain_id || "");
+    if (!domainId) return json({ error: "Domain request ID is required." }, 400);
+    const { data: domain, error: domainError } = await privateDb.from("external_domains")
+      .select("id,owner_id,project_id,domain_name,cloudflare_domain_id").eq("id", domainId).eq("owner_id", userId).maybeSingle();
+    if (domainError || !domain) return json({ error: "Domain request not found or access denied." }, 404);
+    if (!domain.project_id) return json({ error: "Link this domain to a website project first." }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id", domain.project_id).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project || !project.cloudflare_project_id) return json({ error: "Deploy the selected website before attaching a custom domain." }, 409);
+    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!accountId || !apiToken) return json({ error: "Cloudflare Pages domain integration is not configured." }, 503);
+    const base = "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/domains";
+    const headers = { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" };
+    let payload: any;
+    if (action === "link-pages-custom-domain" && !domain.cloudflare_domain_id) {
+      const response = await fetch(base, { method: "POST", headers, body: JSON.stringify({ name: domain.domain_name }) });
+      payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.success === false) {
+        const reason = (payload.errors || []).map((item: any) => item.message).join("; ");
+        return json({ error: reason || "Cloudflare could not attach this custom domain." }, response.status === 409 ? 409 : 502);
+      }
+    } else {
+      const response = await fetch(base + "?per_page=25", { headers });
+      payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.success === false) return json({ error: "Could not refresh Cloudflare Pages domain status." }, 502);
+    }
+    const resultList = Array.isArray(payload.result) ? payload.result : [payload.result].filter(Boolean);
+    const item = resultList.find((candidate: any) => candidate.name === domain.domain_name) ||
+      (action === "link-pages-custom-domain" ? resultList[0] : null);
+    if (!item) return json({ error: "Cloudflare has not returned this domain. Check the Pages project and try again." }, 404);
+    const cfStatus = String(item.status || item.validation_data?.status || "pending");
+    const patch = {
+      cloudflare_domain_id: item.id || domain.cloudflare_domain_id,
+      cloudflare_domain_status: cfStatus,
+      cloudflare_validation_data: item.validation_data || null,
+      cloudflare_verification_data: item.verification_data || null,
+      cloudflare_zone_tag: item.zone_tag || null,
+      status: cfStatus === "active" ? "active" : "dns_pending",
+      last_verified_at: new Date().toISOString()
+    };
+    const { error: saveError } = await privateDb.from("external_domains").update(patch).eq("id", domain.id).eq("owner_id", userId);
+    if (saveError) return json({ error: "Cloudflare accepted the domain but DEVPAGES could not save its validation details." }, 500);
+    await audit("domain.pages_domain_" + action, "external_domain", domain.id, { domain_name: domain.domain_name, cloudflare_status: cfStatus });
+    return json({ ok: true, domain: { ...item, domain_name: domain.domain_name }, project_url: project.pages_url });
+  }
+
   if (action === "admin-list-domains") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const { data, error } = await privateDb.from("external_domains")
-      .select("id,owner_id,project_id,domain_name,registrar,registrar_reference,status,registered_at,expires_at,renewal_mode,dns_records,admin_notes,created_at")
+      .select("id,owner_id,project_id,domain_name,registrar,registrar_reference,status,registered_at,expires_at,renewal_mode,dns_records,admin_notes,cloudflare_domain_status,cloudflare_validation_data,cloudflare_verification_data,created_at")
       .order("created_at", { ascending: false }).limit(250);
     if (error) return json({ error: error.message }, 500);
     return json({ domains: data || [] });
