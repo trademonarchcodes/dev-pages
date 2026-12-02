@@ -12,7 +12,7 @@ drop policy if exists projects_update_owner on public.website_projects;
 create policy projects_update_owner on public.website_projects for update to authenticated using(owner_id=(select auth.uid())) with check(owner_id=(select auth.uid()));
 grant select on public.project_members to authenticated;
 drop policy if exists project_members_read_related on public.project_members;
-create policy project_members_read_self on public.project_members for select to authenticated using(user_id=(select auth.uid()));
+create policy project_members_read_related on public.project_members for select to authenticated using(user_id=(select auth.uid()) or exists(select 1 from public.website_projects p where p.id=project_id and p.owner_id=(select auth.uid())));
 grant select on public.notifications to authenticated;
 grant update(read_at) on public.notifications to authenticated;
 drop policy if exists notifications_read_self on public.notifications;
