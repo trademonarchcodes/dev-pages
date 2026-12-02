@@ -1,5 +1,5 @@
 # DEVPAGES
-**Domain & Website Launch** — integrated rebuild in progress.
+**Domain & Website Launch** — integrated platform rebuild.
 
 ## Development
 ```bash
@@ -13,7 +13,7 @@ Configure only the browser-safe Supabase values in `.env`:
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
 
-Server-side provider credentials belong in Supabase Edge Function secrets and must never be placed in `VITE_*` variables or committed.
+Set `BOOTSTRAP_ADMIN_EMAIL` in Supabase Edge Function secrets to the email address that will own the first administrator account. Confirm that email before using **Initialize first administrator** in account settings. The bootstrap can succeed only once. Other server secrets belong in Supabase Edge Function secrets and must never be committed or exposed in `VITE_*` variables.
 
 ## Approved operating rules
 - Public customer registration; developers invited by admins only. One account can hold multiple roles.
@@ -26,6 +26,6 @@ Server-side provider credentials belong in Supabase Edge Function secrets and mu
 - Customer support through WhatsApp and email.
 
 ## Current state
-See [implementation status](docs/IMPLEMENTATION_STATUS.md) and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Supabase schema/auth/storage and the first server-side role and remittance workflows are connected. Website deployment, GitHub authorization, billing providers, domains, subscriptions, ledger posting and integrated tests remain incomplete.
+See [implementation status](docs/IMPLEMENTATION_STATUS.md) and [integrated acceptance plan](docs/ACCEPTANCE_TEST_PLAN.md). Phase 1 core identity, database permissions, account recovery, profiles, role switching and the guarded administrator bootstrap are implemented. Later phases are still in progress.
 
-This isolated rebuild lives on `devpages-rebuild`. Production `main` is untouched. No production deployment, external domain purchase or live payment has been triggered.
+The `main` branch is the working implementation branch. Cloudflare production publishing, external domain purchases and live payments are separate release actions and have not been triggered.
