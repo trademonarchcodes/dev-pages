@@ -108,6 +108,24 @@ const base64Bytes = (bytes: Uint8Array) => {
     });
   };
 
+  if (action === "bootstrap-admin") {
+    const configuredEmail = (Deno.env.get("BOOTSTRAP_ADMIN_EMAIL") || "").trim().toLowerCase();
+    if (!configuredEmail || email !== configuredEmail) {
+      return json({ error: "This account is not authorized for initial administrator setup" }, 403);
+    }
+    const { data: authResult, error: authError } = await db.auth.admin.getUserById(userId);
+    const authUser = authResult?.user;
+    if (authError || !authUser || !authUser.email_confirmed_at ||
+        String(authUser.email || "").toLowerCase() !== configuredEmail) {
+      return json({ error: "Confirm the configured administrator email before setup" }, 403);
+    }
+    const { data: initialized, error } = await privateDb.rpc("bootstrap_first_admin", { p_user_id: userId });
+    if (error) return json({ error: "Administrator bootstrap failed: " + error.message }, 500);
+    if (!initialized) return json({ error: "An administrator already exists or this account is unavailable" }, 409);
+    await audit("admin.first_account_bootstrapped", "user", userId);
+    return json({ ok: true, role: "admin" });
+  }
+
   if (action === "admin-overview") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const tables = ["profiles","website_projects","orders","payments","external_domains","hosting_subscriptions","developer_remittances"];
