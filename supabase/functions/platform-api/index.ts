@@ -386,6 +386,18 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({agreements:agreements.data||[],client_payments:payments.data||[],remittances:remittances.data||[]});
   }
 
+  if (action === "admin-update-partner") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const partnerId=String(input.partner_id||"");
+    const displayName=String(input.display_name||"").trim();
+    const contactEmail=String(input.contact_email||"").trim().toLowerCase();
+    if(!partnerId||!displayName||displayName.length>120|| (contactEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)))return json({error:"Enter a valid partner name and contact email."},400);
+    const {data,error}=await privateDb.from("partner_profiles").update({display_name:displayName,contact_email:contactEmail||null}).eq("id",partnerId).select("id,display_name,contact_email").maybeSingle();
+    if(error||!data)return json({error:error?.message||"Partner not found."},404);
+    await audit("admin.partner_profile_updated","partner_profile",partnerId);
+    return json({ok:true,partner:data});
+  }
+
   if (action === "admin-list-partners") {
     if(!isAdmin)return json({error:"Administrator access required."},403);
     const {data,error}=await privateDb.from("partner_profiles").select("*").order("created_at",{ascending:false}).limit(200);
@@ -486,7 +498,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const kind = String(input.remittance_type || "");
     const value = Number(input.remittance_value);
     const currency = String(input.currency || "");
-    if (!developerId || !["fixed","percentage"].includes(kind) || !Number.isFinite(value) || value<=0 || !["NGN","USD"].includes(currency)) return json({ error:"Invalid agreement details" },400);
+    if (!developerId || !["fixed","percentage"].includes(kind) || !Number.isFinite(value) || value<=0 || (kind==="percentage" && value>100) || (kind==="fixed" && !Number.isSafeInteger(value)) || !["NGN","USD"].includes(currency) || !String(input.client_name||"").trim()) return json({ error:"Invalid agreement details. Percentages must be 1–100; fixed remittances must be whole minor units." },400);
     const { data: assigned } = await db.from("user_roles").select("role").eq("user_id",developerId).eq("role","developer").maybeSingle();
     if (!assigned) return json({ error:"The selected account is not an approved developer" },400);
     const { data,error } = await privateDb.from("developer_agreements").insert({
@@ -508,12 +520,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(aerr||!agreement)return json({error:"Active agreement not found"},404);
     if(input.currency!==agreement.currency)return json({error:"Payment currency must match the agreement"},400);
     const due=agreement.remittance_type==="fixed"?Math.round(Number(agreement.remittance_value)):Math.round(amount*Number(agreement.remittance_value)/100);
+    if(!Number.isSafeInteger(due)||due<=0||due>amount)return json({error:"The agreed remittance must be positive and cannot exceed the client's payment."},400);
     const {data,error}=await privateDb.from("client_payment_records").insert({
       agreement_id:agreementId,developer_id:userId,amount_minor:amount,currency:agreement.currency,
-      payment_reference:String(input.payment_reference||"").slice(0,160)||null,
+      remittance_due_minor:due,payment_reference:String(input.payment_reference||"").slice(0,160)||null,
       paid_at:input.paid_at||new Date().toISOString(),notes:String(input.notes||"").slice(0,1000)
     }).select("id").single();
     if(error)return json({error:error.message},400);
+    const ledger=await privateDb.rpc("post_developer_client_payment",{p_record_id:data.id});
+    if(ledger.error){await privateDb.from("client_payment_records").delete().eq("id",data.id);return json({error:"Could not post the developer remittance obligation to the ledger: "+ledger.error.message},500);}
     await audit("developer.client_payment_recorded","client_payment_record",data.id,{amount_minor:amount,currency:agreement.currency,remittance_due_minor:due});
     return json({ok:true,payment_record_id:data.id,remittance_due_minor:due,currency:agreement.currency});
   }
@@ -525,8 +540,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:record,error:rerr}=await privateDb.from("client_payment_records").select("*,developer_agreements(*)").eq("id",recordId).eq("developer_id",userId).maybeSingle();
     if(rerr||!record)return json({error:"Client payment record not found"},404);
     const agreement=record.developer_agreements;
-    const due=agreement.remittance_type==="fixed"?Math.round(Number(agreement.remittance_value)):Math.round(Number(record.amount_minor)*Number(agreement.remittance_value)/100);
+    const due=Number(record.remittance_due_minor ?? (agreement.remittance_type==="fixed"?Math.round(Number(agreement.remittance_value)):Math.round(Number(record.amount_minor)*Number(agreement.remittance_value)/100)));
     if(!Number.isSafeInteger(amount)||amount!==due)return json({error:"Remittance must equal the amount required by the agreement",required_amount_minor:due,currency:record.currency},400);
+    const {data:existing}=await privateDb.from("developer_remittances").select("id,status").eq("payment_record_id",record.id).in("status",["submitted","confirmed"]).maybeSingle();
+    if(existing)return json({error:"A remittance for this client payment has already been submitted or confirmed.",status:existing.status},409);
     const {data,error}=await privateDb.from("developer_remittances").insert({
       agreement_id:record.agreement_id,payment_record_id:record.id,developer_id:userId,
       amount_minor:amount,currency:record.currency,payment_reference:String(input.payment_reference||"").slice(0,160)||null,
@@ -542,12 +559,18 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const id=String(input.remittance_id||"");
     const decision=String(input.decision||"");
     if(!id||!["confirmed","rejected"].includes(decision))return json({error:"Invalid remittance decision"},400);
-    const {data,error}=await privateDb.from("developer_remittances").update({
-      status:decision,confirmed_by:userId,confirmed_at:new Date().toISOString()
-    }).eq("id",id).eq("status","submitted").select("id,amount_minor,currency,developer_id").maybeSingle();
+    if(decision==="confirmed"){
+      const {data:before}=await privateDb.from("developer_remittances").select("id,amount_minor,currency,developer_id,status").eq("id",id).maybeSingle();
+      if(!before||before.status!=="submitted")return json({error:"Remittance is no longer pending"},409);
+      const {data:posted,error}=await privateDb.rpc("confirm_developer_remittance",{p_remittance_id:id,p_admin_id:userId});
+      if(error)return json({error:"Could not confirm remittance and post its ledger entry: "+error.message},500);
+      await audit("admin.remittance_confirmed","developer_remittance",id,{amount_minor:before.amount_minor,currency:before.currency,developer_id:before.developer_id});
+      return json({ok:true,status:"confirmed",ledger:posted});
+    }
+    const {data,error}=await privateDb.from("developer_remittances").update({status:"rejected",confirmed_by:userId,confirmed_at:new Date().toISOString()}).eq("id",id).eq("status","submitted").select("id,amount_minor,currency").maybeSingle();
     if(error||!data)return json({error:error?.message||"Remittance is no longer pending"},400);
-    await audit("admin.remittance_"+decision,"developer_remittance",id,{amount_minor:data.amount_minor,currency:data.currency});
-    return json({ok:true,status:decision});
+    await audit("admin.remittance_rejected","developer_remittance",id,{amount_minor:data.amount_minor,currency:data.currency});
+    return json({ok:true,status:"rejected"});
   }
 
 
