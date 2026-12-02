@@ -40,8 +40,8 @@ async function getAccountSession() {
     return { data: { session: saved }, error: null };
   }
 
-  // Refresh directly through Supabase Auth REST as a fallback. This avoids
-  // making an expired member session depend on loading the browser SDK CDN.
+  // Refresh through Supabase Auth REST first, then let the SDK retry if needed.
+  let directRefreshError = null;
   if (saved?.refresh_token) {
     try {
       const response = await withTimeout(fetch(
@@ -72,21 +72,31 @@ async function getAccountSession() {
       }
       if (!response.ok) throw new Error(refreshed.msg || refreshed.message || refreshed.error_description || "Your saved session could not be refreshed.");
     } catch (refreshError) {
-      if (!isUsable(saved)) throw refreshError;
+      // Do not stop recovery here. Give Supabase JS a second chance to restore
+      // a session that may still be available through its own storage adapter.
+      directRefreshError = refreshError;
     }
   }
 
   if (isUsable(saved)) return { data: { session: saved }, error: null };
-  const result = await withTimeout(
-    (await ensureSupabaseClient()).auth.getSession(),
-    "Session check timed out. Please sign in again."
-  );
-  if (result.error) throw result.error;
-  const session = result.data?.session;
-  if (!session?.access_token || !session?.user) {
-    throw new Error("No active sign-in session was found. Please sign in again; your account and records are unchanged.");
+  try {
+    const result = await withTimeout(
+      (await ensureSupabaseClient()).auth.getSession(),
+      "Session check timed out. Please sign in again."
+    );
+    if (result.error) throw result.error;
+    const session = result.data?.session;
+    if (!session?.access_token || !session?.user) {
+      throw new Error("No active sign-in session was found. Please sign in again; your account and records are unchanged.");
+    }
+    return result;
+  } catch (sdkError) {
+    if (directRefreshError) {
+      const detail = String(directRefreshError?.message || "").slice(0, 180);
+      throw new Error("Your saved session could not be refreshed (" + detail + "). Please sign in again; your account and records are unchanged.");
+    }
+    throw sdkError;
   }
-  return result;
 }
 
 async function fetchAccountJson(url, options = {}, timeoutMs = 12000) {
@@ -148,7 +158,7 @@ async function ensureSupabaseClient() {
       activeSupabaseClient = createClient(
         "https://xkkczzhjffocfywjlukr.supabase.co",
         "sb_publishable_rOIFM2e5DRVSIN-dhFfqkQ_YOIqlGZN",
-        { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
+        { auth: { storageKey: AUTH_STORAGE_KEY, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
       );
       return activeSupabaseClient;
     })().catch(error => {
@@ -1206,24 +1216,24 @@ async function loadPaymentHistoryInternal(user) {
     history.append(state);
   };
 
-  // Empty accounts start with their real zero state; successful API results
-  // replace these values with the member's actual totals.
+  // Keep values neutral until the authenticated API confirms the account's
+  // actual totals. A failed request must never look like a genuine zero balance.
   history.replaceChildren();
   const initialEmpty = document.createElement("div");
   initialEmpty.className = "billing-state";
   const initialTitle = document.createElement("strong");
-  initialTitle.textContent = "No payments yet";
+  initialTitle.textContent = "Checking your payment records…";
   const initialCopy = document.createElement("p");
-  initialCopy.textContent = "Your payment history will appear here after your first transaction.";
+  initialCopy.textContent = "Verifying your saved transactions securely.";
   initialEmpty.append(initialTitle, initialCopy);
   history.append(initialEmpty);
-  if (totalPaid) totalPaid.textContent = "₦0";
-  if (successfulCount) successfulCount.textContent = "0";
-  if (pendingCount) pendingCount.textContent = "0";
-  if (recordCount) recordCount.textContent = "0";
-  if (failedCount) failedCount.textContent = "0";
-  if ($("member-total-paid")) $("member-total-paid").textContent = "₦0";
-  if ($("member-payment-caption")) $("member-payment-caption").textContent = "0 successful · 0 pending";
+  if (totalPaid) totalPaid.textContent = "—";
+  if (successfulCount) successfulCount.textContent = "—";
+  if (pendingCount) pendingCount.textContent = "—";
+  if (recordCount) recordCount.textContent = "—";
+  if (failedCount) failedCount.textContent = "—";
+  if ($("member-total-paid")) $("member-total-paid").textContent = "—";
+  if ($("member-payment-caption")) $("member-payment-caption").textContent = "Checking payment records…";
 
   try {
     const { data: sessionData, error: sessionError } = await getAccountSession();
