@@ -88,20 +88,23 @@ export async function onRequestGet({ request, env }) {
       .sort((a, b) => Date.parse(String(b.created_at || "").replace(" ", "T") + (String(b.created_at || "").includes("Z") ? "" : "Z")) -
         Date.parse(String(a.created_at || "").replace(" ", "T") + (String(a.created_at || "").includes("Z") ? "" : "Z")))
       .slice(0, 100);
-    // Demo rows never contribute to real paid totals or transaction counts.
-    const successful = payments.filter(payment => !payment.simulated && payment.status === "success");
+    // Test and real rows share the same visible status/count treatment.
+    // Only confirmed REAL payments contribute to money actually received.
+    const successful = payments.filter(payment => payment.status === "success");
+    const realSuccessful = payments.filter(payment => !payment.simulated && payment.status === "success");
     const realPending = payments.filter(payment => !payment.simulated && payment.status === "pending");
-    const failedOrOther = payments.filter(payment => !payment.simulated && !["success", "pending"].includes(String(payment.status || "").toLowerCase()));
-    const totalPaidKobo = successful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
+    const pending = payments.filter(payment => payment.status === "pending");
+    const failedOrOther = payments.filter(payment => !["success", "pending"].includes(String(payment.status || "").toLowerCase()));
+    const totalPaidKobo = realSuccessful.reduce((total, payment) => total + Number(payment.amount_kobo || 0), 0);
     return json({
       payments,
       demo_mode: demoMode,
       summary: {
         total_records: payments.length,
-        real_transaction_count: successful.length + realPending.length + failedOrOther.length,
+        real_transaction_count: realSuccessful.length + realPending.length + payments.filter(payment => !payment.simulated && !["success", "pending"].includes(String(payment.status || "").toLowerCase())).length,
         total_paid_kobo: totalPaidKobo,
         successful_count: successful.length,
-        pending_count: realPending.length,
+        pending_count: pending.length,
         failed_count: failedOrOther.length,
         demo_count: demoPayments.length
       }
