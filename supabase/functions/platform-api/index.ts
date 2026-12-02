@@ -1063,8 +1063,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!isAdmin) return json({error:"Administrator access required"},403);
     const projectId=String(input.project_id||"");
     const memberId=String(input.user_id||"");
-    const accessLevel=String(input.access_level||"editor");
-    if(!projectId||!memberId||!["editor","viewer"].includes(accessLevel))return json({error:"Project, Developer Partner and valid access level are required"},400);
+    const accessLevel=String(input.access_level||"viewer");
+    if(!projectId||!memberId||!["viewer"].includes(accessLevel))return json({error:"Project, Developer Partner and valid access level are required"},400);
     const {data:memberRole,error:roleError}=await db.from("user_roles").select("role").eq("user_id",memberId).eq("role","developer").maybeSingle();
     if(roleError||!memberRole)return json({error:"The selected account is not a Developer Partner"},400);
     const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
