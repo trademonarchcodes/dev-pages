@@ -1298,8 +1298,20 @@ async function loadPaymentHistory(user) {
     if (pendingCount) pendingCount.textContent = String(summary.pending_count ?? 0);
     if ($("member-total-paid")) $("member-total-paid").textContent = money(summary.total_paid_kobo);
     if ($("member-payment-caption")) $("member-payment-caption").textContent =
-      String(summary.successful_count ?? 0) + " successful · " + String(summary.pending_count ?? 0) + " pending";
+      String(summary.successful_count ?? 0) + " real successful · " + String(summary.pending_count ?? 0) + " real pending" +
+      (summary.demo_count ? " · " + summary.demo_count + " simulated test records" : "");
     history.replaceChildren();
+    if (payload.demo_mode && payments.some(payment => payment.simulated)) {
+      const demoNotice = document.createElement("div");
+      demoNotice.className = "billing-state";
+      demoNotice.style.cssText = "margin-bottom:12px;border:1px dashed #4d83c8;background:#10213a";
+      const demoTitle = document.createElement("strong");
+      demoTitle.textContent = "TEST MODE · SIMULATED PAYMENT RECORDS";
+      const demoCopy = document.createElement("p");
+      demoCopy.textContent = "These sample transactions are for account testing only. No money was collected, and they are excluded from your real payment totals.";
+      demoNotice.append(demoTitle, demoCopy);
+      history.append(demoNotice);
+    }
 
     if (!payments.length) {
       const empty = document.createElement("div");
@@ -1320,8 +1332,8 @@ async function loadPaymentHistory(user) {
       const row = document.createElement("article");
       row.className = "payment-history-card";
       const icon = document.createElement("span");
-      icon.className = "payment-history-icon " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      icon.textContent = payment.status === "success" ? "✓" : payment.status === "pending" ? "◷" : "↗";
+      icon.className = "payment-history-icon " + (payment.simulated ? "is-pending" : payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
+      icon.textContent = payment.simulated ? "T" : payment.status === "success" ? "✓" : payment.status === "pending" ? "◷" : "↗";
       icon.setAttribute("aria-hidden", "true");
 
       const main = document.createElement("div");
@@ -1332,7 +1344,8 @@ async function loadPaymentHistory(user) {
         (payment.purpose || "Hosting payment").replace(/[_-]+/g, " ");
       const meta = document.createElement("small");
       const date = new Date(payment.paid_at || payment.created_at);
-      meta.textContent = (Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString("en-NG", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}));
+      meta.textContent = (Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString("en-NG", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})) +
+        (payment.simulated ? " · TEST RECORD — no payment collected" : "");
       main.append(title, meta);
       if (payment.reference) {
         const reference = document.createElement("button");
@@ -1356,12 +1369,14 @@ async function loadPaymentHistory(user) {
       amount.className = "payment-history-amount";
       amount.textContent = money(payment.amount_kobo);
       const status = document.createElement("span");
-      status.className = "payment-status-badge " + (payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
-      status.textContent = payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
+      status.className = "payment-status-badge " + (payment.simulated ? "is-pending" : payment.status === "success" ? "is-success" : payment.status === "pending" ? "is-pending" : "is-failed");
+      status.textContent = payment.simulated
+        ? "TEST · Simulated " + (payment.status === "success" ? "success" : payment.status === "pending" ? "pending" : "failed")
+        : payment.status === "success" ? "Successful" : payment.status === "pending" ? "Pending" : (payment.status || "Unknown");
       side.append(amount, status);
       row.append(icon, main, side);
 
-      if (payment.status === "pending" && payment.reference) {
+      if (payment.status === "pending" && payment.reference && !payment.simulated) {
         const verify = document.createElement("button");
         verify.type = "button";
         verify.className = "payment-verify-button";
