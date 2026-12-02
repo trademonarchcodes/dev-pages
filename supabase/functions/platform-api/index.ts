@@ -617,7 +617,6 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       }
 
       let cfProject: any;
-      let createdInThisRequest = false;
       try {
         cfProject = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug, "GET");
         if (!project.cloudflare_project_id || project.cloudflare_project_id !== cfProject.id) {
@@ -627,7 +626,6 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         const message = error instanceof Error ? error.message : "";
         if (!message.startsWith("CF:404:")) throw error;
         cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: "main" });
-        createdInThisRequest = true;
       }
 
       // Cloudflare requires a short-lived Pages upload JWT for asset-store operations.
