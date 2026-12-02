@@ -65,13 +65,15 @@
 - [x] Reviewed the server-side role checks, private-schema boundary, user/project ownership checks, ZIP path and extraction limits, payment verification and signed webhook handling.
 - [x] Added atomic database-backed rate limits to authenticated `platform-api`: 180 requests per user per minute globally and 40 per user/action per minute; fail-closed on limiter errors.
 - [x] Added private rate-limit storage and a restricted `service_role`-only SQL function; applied the migration to the connected Supabase project.
-- [x] Deployed `platform-api` version 18 with JWT verification enabled and the new rate-limit checks.
+- [x] Deployed `platform-api` version 28 with JWT verification enabled, database-backed rate limits and the isolated designated test-account payment workflows.
 - [x] Reviewed Supabase security advisors: no warning-level finding was returned; latest scan shows 29 informational RLS-without-policy findings on service-role-only private tables (including the new rate-limit table). These are informational and expected under the private-schema access model.
 - [x] Added provider configuration, backup/restore, deployment/rollback and release checklists in `docs/PHASE5_OPERATIONS.md`.
+- [x] Implemented the exact-email test account `trademonarchofficial@gmail.com`: hosting payments settle through a server-only simulated path, Developer Partner applications are approved through a separate test path, and test refunds never call Paystack. Test flags are persisted internally and omitted from the Admin billing API response; `devlyonofficial@gmail.com` remains the separate Admin identity.
+- [x] Marked test-account orders and Developer Partner client-payment records with `is_test`; payment, application, refund and client-payment records remain individually identifiable for later selective cleanup.
 - [x] CI workflow upgraded to run explicit TypeScript validation and production build, with least-privilege read permissions and concurrency control; new workflow run is pending.
 - [ ] Review audit coverage and complete a separate backup/restore drill before launch (requires a separate safe restore target; not run against the live project).
 - [ ] Configure outstanding provider secrets, OAuth callback, Paystack webhook and daily billing schedule securely; these require owner-supplied provider credentials and dashboard configuration. Keep live payments disabled until sandbox acceptance.
-- [ ] Reconcile all repository migration files with the live Supabase migration history. Live history has 25 migrations; repository has 23 SQL files. Two live baseline migrations are absent from the current directory and multiple applied migration timestamps/names differ. Do not rewrite applied history; restore a complete auditable baseline and compare SQL hashes before any future migration rollout.
+- [ ] Reconcile repository migration names/timestamps with live Supabase migration history. The two previously missing historical SQL sources have been recovered into the repository under their original versions, bringing the repository to 25 SQL files against 25 live migration records. Several applied timestamps/names still differ; compare exact SQL hashes and preserve applied history before any future migration rollout.
 - [ ] Freeze feature development and tag a release candidate after all implementation gates are satisfied.
 - [ ] Full integrated acceptance suite across all roles and failure cases — run once after Phases 1–5 implementation is complete.
 
