@@ -541,7 +541,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body)
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload.success === false) throw new Error((payload.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed (" + response.status + ")");
+      if (!response.ok || payload.success === false) throw new Error("CF:" + response.status + ":" + ((payload.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed"));
       return payload.result;
     };
 
@@ -594,7 +594,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       form.append("manifest", JSON.stringify(manifest));
       form.append("branch", "main");
       const deployed = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments", "POST", form);
-      const pagesUrl = String(cfProject.subdomain ? "https://" + cfProject.subdomain + ".pages.dev" : "https://" + project.slug + ".pages.dev");
+      const pagesSubdomain = String(cfProject.subdomain || (project.slug + ".pages.dev"));\n      const pagesUrl = pagesSubdomain.startsWith("http") ? pagesSubdomain : "https://" + pagesSubdomain;
       const deploymentUrl = String(deployed.url || pagesUrl);
       const { error: saveError } = await db.from("website_projects").update({
         cloudflare_project_id: cfProject.id || project.cloudflare_project_id, pages_url: pagesUrl
