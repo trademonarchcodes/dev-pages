@@ -13,7 +13,7 @@ const json = (body: unknown, status = 200) =>
 
 
 const safeZipPath = (name: string) => {
-  if (!name || name.length > 240 || name.includes("\\\\") || name.includes("\\0") || name.startsWith("/") || /^[a-zA-Z]:/.test(name)) return false;
+  if (!name || name.length > 240 || name.includes("\\") || name.includes("\0") || name.startsWith("/") || /^[a-zA-Z]:/.test(name)) return false;
   const parts = name.split("/");
   return parts.every((part) => part !== ".." && part !== "." && part.length > 0) &&
     !parts.some((part) => part === ".git" || part === "node_modules" || /^\.env($|\.)/i.test(part));
@@ -21,10 +21,10 @@ const safeZipPath = (name: string) => {
 
 const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; bytes: Uint8Array }>>((resolve, reject) => {
   const output: Array<{ path: string; bytes: Uint8Array }> = [];
-  let opened = 0, completed = 0, totalBytes = 0, failed = false;
+  let opened = 0, completed = 0, totalBytes = 0, failed = false, finished = false;
   const finish = () => {
     if (failed) return;
-    if (!opened || completed !== opened) { failed = true; reject(new Error("ZIP archive is empty or incomplete")); return; }
+    if (finished) return;\n    if (!opened || completed !== opened) { failed = true; reject(new Error("ZIP archive is empty or incomplete")); return; }\n    finished = true;
     if (!output.some((f) => f.path.toLowerCase() === "index.html")) { failed = true; reject(new Error("ZIP must contain index.html at its root")); return; }
     resolve(output);
   };
@@ -62,7 +62,7 @@ const unzipWebsite = (archive: Uint8Array) => new Promise<Array<{ path: string; 
   unzip.register(UnzipInflate);
   unzip.register(UnzipPassThrough);
   try { unzip.push(archive, true); } catch (error) { failed = true; reject(error); return; }
-  queueMicrotask(() => { if (!failed && completed === opened) finish(); });
+  setTimeout(() => { if (!failed && !finished) { failed = true; reject(new Error("ZIP extraction timed out or archive is incomplete")); } }, 15000);
 });
 
 const contentTypeFor = (path: string) => {
@@ -355,16 +355,33 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       let cfProject: any;
       try {
         cfProject = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug, "GET");
-      } catch {
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (!message.startsWith("CF:404:")) throw error;
         cfProject = await cf("/accounts/" + accountId + "/pages/projects", "POST", { name: project.slug, production_branch: "main" });
       }
 
+      // Cloudflare requires a short-lived Pages upload JWT for asset-store operations.
+      const uploadToken = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/upload-token", "GET");
+      if (!uploadToken?.jwt) throw new Error("Cloudflare did not return a Pages asset upload token");
+      const assetRequest = async (path: string, body: unknown) => {
+        const response = await fetch("https://api.cloudflare.com/client/v4" + path, {
+          method: "POST",
+          headers: { Authorization: "Bearer " + uploadToken.jwt, "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) {
+          throw new Error("Cloudflare asset upload failed (" + response.status + "): " + ((payload.errors || []).map((e: any) => e.message).join("; ") || "Unknown asset API error"));
+        }
+        return payload.result;
+      };
       const hashes = [...new Set(assets.map((asset) => asset.key))];
-      const missing = await cf("/pages/assets/check-missing", "POST", { hashes });
+      const missing = await assetRequest("/pages/assets/check-missing", { hashes });
       const missingSet = new Set(Array.isArray(missing) ? missing : []);
       const toUpload = assets.filter((asset) => missingSet.has(asset.key));
       for (let i = 0; i < toUpload.length; i += 20) {
-        await cf("/pages/assets/upload", "POST", toUpload.slice(i, i + 20));
+        await assetRequest("/pages/assets/upload", toUpload.slice(i, i + 20));
       }
 
       const form = new FormData();
@@ -403,13 +420,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       return json({error:"Invalid upload metadata or ZIP exceeds the 50 MB limit"},400);
     const {data:project}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
     if(!project||project.owner_id!==userId)return json({error:"Project not found"},404);
-    const {data,error}=await privateDb.from("website_uploads").insert({
+    const {data:archive,error:archiveError}=await db.storage.from("website-source-archives").download(path);\n    if(archiveError||!archive||archive.size!==size)return json({error:"Uploaded ZIP object is missing or its size does not match"},400);\n    const {data,error}=await privateDb.from("website_uploads").insert({
       project_id:projectId,uploaded_by:userId,storage_path:path,original_filename:filename,
       file_size_bytes:size,status:"uploaded"
     }).select("id,status").single();
     if(error)return json({error:error.message},400);
     await audit("website.zip_uploaded","website_upload",data.id,{project_id:projectId,file_size_bytes:size});
-    return json({ok:true,upload_id:data.id,status:data.status,note:"Stored securely. Archive scanning and Cloudflare deployment are not yet connected."});
+    return json({ok:true,upload_id:data.id,status:data.status,note:"ZIP stored privately and ready for deployment."});
   }
 
   return json({error:"Unknown action"},400);
