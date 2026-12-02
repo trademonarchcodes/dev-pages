@@ -740,6 +740,42 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }
   }
 
+  if (action === "update-website-project") {
+    const projectId = String(input.project_id || "");
+    const name = String(input.name || "").trim();
+    const slug = String(input.slug || "").trim().toLowerCase();
+    if (!projectId || !name || name.length > 120 || !/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug)) {
+      return json({ error: "Enter a project name and a valid .pages.dev address." }, 400);
+    }
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,cloudflare_project_id,slug").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied." }, 404);
+    if (slug !== project.slug && project.cloudflare_project_id) {
+      return json({ error: "A provisioned .pages.dev address cannot be renamed. Create a new project for a different address." }, 409);
+    }
+    const { data: duplicate } = await db.from("website_projects").select("id").eq("slug", slug).neq("id", projectId).maybeSingle();
+    if (duplicate) return json({ error: "That address is already used by another DEVPAGES project." }, 409);
+    const { data, error } = await db.from("website_projects").update({ name, slug }).eq("id", projectId).eq("owner_id", userId)
+      .select("id,name,slug,status,pages_url").single();
+    if (error) return json({ error: error.message }, 400);
+    await audit("website.project_updated", "website_project", projectId, { name, slug });
+    return json({ ok: true, project: data });
+  }
+
+  if (action === "admin-transfer-project") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const projectId = String(input.project_id || "");
+    const targetUserId = String(input.new_owner_id || "");
+    if (!projectId || !targetUserId) return json({ error: "Project and new owner are required." }, 400);
+    const { data: target, error: targetError } = await db.auth.admin.getUserById(targetUserId);
+    if (targetError || !target?.user) return json({ error: "The selected new owner account does not exist." }, 404);
+    const { data, error } = await db.from("website_projects").update({ owner_id: targetUserId })
+      .eq("id", projectId).select("id,name,slug,owner_id").maybeSingle();
+    if (error || !data) return json({ error: error?.message || "Project not found." }, 400);
+    await audit("website.project_ownership_transferred", "website_project", projectId, { previous_owner_id: input.previous_owner_id || null, new_owner_id: targetUserId });
+    return json({ ok: true, project: data });
+  }
+
   if (action === "check-pages-address") {
     const slug = String(input.slug || "").trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
