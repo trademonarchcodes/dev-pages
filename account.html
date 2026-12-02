@@ -19,7 +19,7 @@
 <section class="dashboard-view is-current" data-dashboard-view="overview">
 <section class="dash-welcome"><div class="auth-kicker">YOUR WORKSPACE</div><h1>Welcome, <span id="account-name">there</span>.</h1><p>Manage your websites, developer identity and hosting from one place.</p></section>
 <div class="billing-overview-grid member-overview-grid" aria-label="Your account statistics">
-<article class="billing-stat-card"><span class="billing-stat-icon">▣</span><div><small>MY WEBSITES</small><strong id="member-website-count">—</strong><span id="member-website-caption">Checking your saved websites…</span></div></article>
+<article class="billing-stat-card"><span class="billing-stat-icon">▣</span><div><small>HOSTING ADDRESSES</small><strong id="member-website-count">—</strong><span id="member-website-caption">Checking your saved websites…</span></div></article>
 <article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>ACTIVE WEBSITES</small><strong id="member-active-website-count">—</strong><span>Checking live website status…</span></div></article>
 <article class="billing-stat-card"><span class="billing-stat-icon">⌕</span><div><small>CUSTOM DOMAIN ORDERS</small><strong id="member-custom-domain-count">—</strong><span id="member-custom-domain-caption">Checking domain records…</span></div></article>
 <article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="member-total-paid">—</strong><span id="member-payment-caption">Checking payment records…</span></div></article>
@@ -57,18 +57,18 @@
 </section>
 <section class="dashboard-view billing-dashboard" data-dashboard-view="billing">
   <div class="workspace-page-heading billing-page-heading">
-    <div><div class="auth-kicker">ACCOUNT ACTIVITY</div><h1>Billing & payments<span>.</span></h1><p>Track every DEVPAGES hosting payment in one place.</p></div>
+    <div><div class="auth-kicker">ACCOUNT ACTIVITY</div><h1>Billing & payments<span>.</span></h1><p>Track external payments, internal credits and custom-domain purchases.</p></div>
     <button type="button" class="billing-refresh-button" id="refresh-payment-history">↻ Refresh</button>
   </div>
   <section class="billing-overview-grid" aria-label="Payment overview">
     <article class="billing-stat-card"><span class="billing-stat-icon">₦</span><div><small>TOTAL PAID</small><strong id="billing-total-paid">—</strong><span>Successful payments</span></div></article>
     <article class="billing-stat-card"><span class="billing-stat-icon">✓</span><div><small>SUCCESSFUL</small><strong id="billing-success-count">—</strong><span>Confirmed transactions</span></div></article>
     <article class="billing-stat-card"><span class="billing-stat-icon">◷</span><div><small>PENDING</small><strong id="billing-pending-count">—</strong><span>Awaiting confirmation</span></div></article>
-    <article class="billing-stat-card"><span class="billing-stat-icon">▤</span><div><small>TOTAL RECORDS</small><strong id="billing-record-count">—</strong><span>All transactions shown below, including test records</span></div></article>
+    <article class="billing-stat-card"><span class="billing-stat-icon">▤</span><div><small>ALL RECORDS</small><strong id="billing-record-count">—</strong><span>External payments, internal credits and test records</span></div></article>
     <article class="billing-stat-card"><span class="billing-stat-icon">!</span><div><small>FAILED / OTHER</small><strong id="billing-failed-count">—</strong><span>Unsuccessful, refunded or other statuses</span></div></article>
   </section>
   <section class="dash-card billing-history-panel" id="payments-section">
-    <div class="billing-history-heading"><div><small>TRANSACTION RECORDS</small><h2>Payment history</h2><p>Your recent setup and renewal payments.</p></div><span class="billing-secure-label"><i></i> Secure records</span></div>
+    <div class="billing-history-heading"><div><small>TRANSACTION RECORDS</small><h2>Payment history</h2><p>External payments, internal credits and custom-domain purchases.</p></div><span class="billing-secure-label"><i></i> Secure records</span></div>
     <div id="payment-history" class="payment-history-list" aria-live="polite"><div class="billing-state"><strong>Checking your payment records…</strong><p>Verifying your saved transactions securely.</p></div></div>
   </section>
 </section>
