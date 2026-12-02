@@ -3,7 +3,7 @@ import { withSupabase } from "npm:@supabase/server@1.10.0";
 type Context = {
   supabase: any;
   supabaseAdmin: any;
-  userClaims: { sub?: string; email?: string; [key: string]: unknown } | null;
+  userClaims: { sub?: string; email?: string; user_metadata?: { full_name?: string }; [key: string]: unknown } | null;
 };
 
 const json = (body: unknown, status = 200) =>
