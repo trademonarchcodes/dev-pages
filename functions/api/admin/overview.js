@@ -1,4 +1,5 @@
 import { requireAdmin, json } from "../../_lib/admin.js";
+import { getCloudflareAccessToken } from "../../_lib/billing.js";
 
 const SLOT_LIMIT=100;
 
@@ -34,11 +35,25 @@ export async function onRequestGet({request,env}) {
     const accounts=devcloud.results||[];
     const platformAccount=env.CF_API_TOKEN?{id:"platform-default",label:"DevCloud 1",account_id:"94f36f03ea5e3bdba6ca60c32b024936",status:"active",is_default:1,source:"environment",created_at:null}:null;
     if(platformAccount&&!accounts.some(x=>x.account_id===platformAccount.account_id))accounts.unshift(platformAccount);
-    const counts=new Map((usage.results||[]).map(x=>[x.cloudflare_account_id,Number(x.used||0)]));
-    const devcloudWithCapacity=accounts.map(a=>{
-      const used=counts.get(a.account_id)||0;
-      return {...a,slot_limit:SLOT_LIMIT,slots_used:used,slots_left:Math.max(0,SLOT_LIMIT-used),capacity_percent:Math.min(100,Math.round(used/SLOT_LIMIT*100))};
-    });
+    // Capacity is account-wide in Cloudflare Pages, not just the number of
+    // DEVPAGES database rows. Count every project, including DEVPAGES itself.
+    const devcloudWithCapacity=await Promise.all(accounts.map(async a=>{
+      try {
+        const {tokens}=await getCloudflareAccessToken(env,admin.id,a.account_id);
+        const response=await fetch(
+          "https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(a.account_id)+"/pages/projects?per_page=1",
+          {headers:{Authorization:"Bearer "+tokens.access_token,Accept:"application/json"}}
+        );
+        const payload=await response.json().catch(()=>({}));
+        const total=Number(payload.result_info?.total_count);
+        if(!response.ok||!payload.success||!Number.isFinite(total)) {
+          return {...a,slot_limit:SLOT_LIMIT,slots_used:null,slots_left:null,capacity_percent:null,capacity_status:"unavailable"};
+        }
+        return {...a,slot_limit:SLOT_LIMIT,slots_used:total,slots_left:Math.max(0,SLOT_LIMIT-total),capacity_percent:Math.min(100,Math.round(total/SLOT_LIMIT*100)),capacity_status:"live"};
+      } catch {
+        return {...a,slot_limit:SLOT_LIMIT,slots_used:null,slots_left:null,capacity_percent:null,capacity_status:"unavailable"};
+      }
+    }));
     return json({
       admin:{email:admin.email},
       stats:{
