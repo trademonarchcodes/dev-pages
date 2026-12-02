@@ -645,6 +645,70 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
 
+  if (action === "presence-heartbeat") {
+    const {data,error}=await privateDb.rpc("record_member_heartbeat",{p_user_id:userId});
+    if(error)return json({error:"Could not record account activity."},503);
+    return json({ok:true,presence:data?.[0]||null});
+  }
+
+  if (action === "admin-list-member-activity") {
+    if(!isAdmin)return json({error:"Administrator access required"},403);
+    const {data:rolesData,error:rolesError}=await db.from("user_roles").select("user_id,role").in("role",["customer","developer","admin"]).limit(1000);
+    if(rolesError)return json({error:"Could not load member roles."},500);
+    const ids=[...new Set((rolesData||[]).map((x:any)=>x.user_id))];
+    const [{data:profiles,error:profileError},{data:presence,error:presenceError}]=await Promise.all([
+      ids.length?db.from("profiles").select("id,full_name,email").in("id",ids):Promise.resolve({data:[],error:null}),
+      ids.length?privateDb.from("member_presence").select("user_id,session_started_at,last_seen_at,total_active_seconds").in("user_id",ids):Promise.resolve({data:[],error:null})
+    ]);
+    if(profileError||presenceError)return json({error:"Could not load member activity."},500);
+    const now=Date.now();
+    return json({members:ids.map((id:string)=>{
+      const p=(profiles||[]).find((x:any)=>x.id===id)||{};
+      const activity=(presence||[]).find((x:any)=>x.user_id===id)||null;
+      const last=activity?.last_seen_at?new Date(activity.last_seen_at).getTime():0;
+      const online=!!last&&now-last<=90000;
+      return {id,full_name:p.full_name||"Member",email:p.email||null,roles:(rolesData||[]).filter((x:any)=>x.user_id===id).map((x:any)=>x.role),status:online?"online":"offline",last_seen_at:activity?.last_seen_at||null,session_started_at:online?activity?.session_started_at:null,current_session_seconds:online?Math.max(0,Math.floor((now-new Date(activity.session_started_at).getTime())/1000)):0,total_active_seconds:Number(activity?.total_active_seconds||0)};
+    })});
+  }
+
+  if (action === "admin-import-partner-leads") {
+    if(!isAdmin)return json({error:"Administrator access required"},403);
+    const records=Array.isArray(input.records)?input.records:[];
+    if(!records.length||records.length>500)return json({error:"Import between 1 and 500 lead rows at a time."},400);
+    const rows:any[]=[];
+    for(const raw of records){
+      if(!raw||typeof raw!=="object")continue;
+      const business=String((raw as any).business_name||"").trim().slice(0,180);
+      if(!business)continue;
+      const phone=String((raw as any).contact_phone||"").trim().slice(0,60);
+      const normalized=(business+"|"+phone.replace(/[^0-9+]/g,"")).toLowerCase();
+      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(normalized));
+      const dedupeKey=Array.from(new Uint8Array(digest)).map((b)=>b.toString(16).padStart(2,"0")).join("");
+      let website=String((raw as any).website_url||"").trim().slice(0,500);
+      if(website&&!/^https?:\/\//i.test(website))website="https://"+website;
+      if(website&&!/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/i.test(website))website="";
+      rows.push({partner_id:null,business_name:business,contact_name:String((raw as any).contact_name||"").trim().slice(0,160)||null,contact_phone:phone||null,website_url:website||null,notes:String((raw as any).notes||"").trim().slice(0,2000)||null,source:"csv",imported_by:userId,dedupe_key:dedupeKey});
+    }
+    if(!rows.length)return json({error:"No valid business names were found in the import."},400);
+    const {data,error}=await privateDb.from("partner_leads").upsert(rows,{onConflict:"dedupe_key",ignoreDuplicates:true}).select("id");
+    if(error)return json({error:"Lead import failed: "+error.message},400);
+    const inserted=(data||[]).length;
+    await audit("admin.partner_leads_csv_imported","partner_lead_batch",undefined,{received:records.length,inserted,duplicates:rows.length-inserted});
+    return json({ok:true,received:records.length,inserted,duplicates:rows.length-inserted,skipped:records.length-rows.length});
+  }
+
+  if (action === "claim-partner-lead") {
+    if(!isDeveloper)return json({error:"Developer Partner access required"},403);
+    const leadId=String(input.lead_id||"");
+    if(!leadId)return json({error:"Lead ID is required"},400);
+    const {data,error}=await privateDb.rpc("claim_partner_lead",{p_lead_id:leadId,p_partner_id:userId});
+    if(error)return json({error:"Could not claim this lead."},500);
+    const lead=Array.isArray(data)?data[0]:data;
+    if(!lead)return json({error:"This lead has already been claimed by another Developer Partner."},409);
+    await audit("partner.lead_claimed","partner_lead",lead.id);
+    return json({ok:true,lead});
+  }
+
   if (action === "create-partner-lead") {
     if (!isDeveloper) return json({error:"Developer Partner access required"},403);
     const {error:profileError}=await privateDb.from("partner_profiles").upsert({id:userId,display_name:String(ctx.userClaims?.user_metadata?.full_name||"Developer Partner").slice(0,120),contact_email:email||null},{onConflict:"id"});
@@ -652,7 +716,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const business=String(input.business_name||"").trim();
     if(!business)return json({error:"Business name is required"},400);
     const {data,error}=await privateDb.from("partner_leads").insert({
-      partner_id:userId,business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
+      partner_id:userId,claimed_at:new Date().toISOString(),business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
       contact_phone:String(input.contact_phone||"").slice(0,40)||null,website_url:String(input.website_url||"").slice(0,500)||null,
       notes:String(input.notes||"").slice(0,2000)||null
     }).select("id,business_name,status,created_at").single();
@@ -671,7 +735,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:memberRole,error:roleError}=await db.from("user_roles").select("role").eq("user_id",partnerId).eq("role","developer").maybeSingle();
     if(roleError||!memberRole)return json({error:"Selected account is not a Developer Partner"},400);
     const {data,error}=await privateDb.from("partner_leads").insert({
-      partner_id:partnerId,business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
+      partner_id:partnerId,claimed_at:new Date().toISOString(),business_name:business,contact_name:String(input.contact_name||"").slice(0,160)||null,
       contact_phone:String(input.contact_phone||"").slice(0,40)||null,website_url:String(input.website_url||"").slice(0,500)||null,
       notes:"Assigned by DEVPAGES administrator"
     }).select("id,business_name,status,created_at,partner_id").single();
@@ -683,11 +747,18 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "list-partner-leads") {
     if (!isDeveloper && !isAdmin) return json({error:"Developer Partner or administrator access required"},403);
-    let query=privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(100);
-    if(!isAdmin)query=query.eq("partner_id",userId);
-    const {data,error}=await query;
-    if(error)return json({error:error.message},400);
-    return json({leads:data||[]});
+    if(isAdmin){
+      const {data,error}=await privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(500);
+      if(error)return json({error:error.message},400);
+      return json({leads:data||[]});
+    }
+    const [{data:owned,error:ownedError},{data:available,error:availableError}]=await Promise.all([
+      privateDb.from("partner_leads").select("*").eq("partner_id",userId).order("created_at",{ascending:false}).limit(200),
+      privateDb.from("partner_leads").select("id,business_name,status,created_at,partner_id,claimed_at").is("partner_id",null).order("created_at",{ascending:false}).limit(100)
+    ]);
+    if(ownedError||availableError)return json({error:"Could not load leads."},400);
+    const safeAvailable=(available||[]).map((lead:any)=>({...lead,contact_name:null,contact_phone:null,website_url:null,notes:null,is_available:true}));
+    return json({leads:[...(owned||[]).map((lead:any)=>({...lead,is_available:false})),...safeAvailable]});
   }
 
   if (action === "update-partner-lead") {
