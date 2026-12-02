@@ -608,11 +608,11 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (uploadError || !upload || upload.status !== "uploaded") return json({ error: "Registered ZIP upload not found or already processed" }, 404);
 
     const { data: active } = await privateDb.from("deployments").select("id")
-      .eq("project_id", projectId).in("status", ["queued","uploading","building"]).limit(1).maybeSingle();
+      .eq("project_id", projectId).in("status", ["queued","building"]).limit(1).maybeSingle();
     if (active) return json({ error: "A deployment is already running for this website" }, 409);
 
     const { data: deployment, error: deploymentError } = await privateDb.from("deployments")
-      .insert({ project_id: projectId, status: "uploading", started_at: new Date().toISOString() })
+      .insert({ project_id: projectId, website_upload_id: upload.id, status: "queued", started_at: new Date().toISOString() })
       .select("id").single();
     if (deploymentError || !deployment) return json({ error: deploymentError?.message || "Could not start deployment" }, 500);
     await db.from("website_projects").update({ status: "deploying" }).eq("id", projectId).eq("owner_id", userId);
@@ -681,25 +681,54 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         await assetRequest("/pages/assets/upload", toUpload.slice(i, i + 20));
       }
 
+      await privateDb.from("deployments").update({ status: "building" }).eq("id", deployment.id);
       const form = new FormData();
       form.append("manifest", JSON.stringify(manifest));
       form.append("branch", project.production_branch || "main");
       const deployed = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments", "POST", form);
+      if (!deployed?.id) throw new Error("Cloudflare did not return a deployment ID");
       const pagesSubdomain = String(cfProject.subdomain || (project.slug + ".pages.dev"));
       const pagesUrl = pagesSubdomain.startsWith("http") ? pagesSubdomain : "https://" + pagesSubdomain;
       const deploymentUrl = String(deployed.url || pagesUrl);
       const { error: saveError } = await db.from("website_projects").update({
         cloudflare_project_id: cfProject.id || project.cloudflare_project_id, pages_url: pagesUrl
       }).eq("id", projectId).eq("owner_id", userId);
-      if (saveError) throw new Error("Deployment succeeded but project metadata could not be saved: " + saveError.message);
+      if (saveError) throw new Error("Deployment was accepted but project metadata could not be saved: " + saveError.message);
       await privateDb.from("deployments").update({
-        provider_deployment_id: deployed.id || null, status: "success", deployment_url: deploymentUrl,
-        completed_at: new Date().toISOString(), error_summary: null
+        provider_deployment_id: deployed.id, deployment_url: deploymentUrl
       }).eq("id", deployment.id);
-      await privateDb.from("website_uploads").update({ status: "deployed" }).eq("id", upload.id);
-      await db.from("website_projects").update({ status: "ready" }).eq("id", projectId).eq("owner_id", userId);
-      await audit("website.deployed", "website_project", projectId, { deployment_id: deployment.id, pages_url: pagesUrl });
-      return json({ ok: true, deployment_id: deployment.id, pages_url: pagesUrl, deployment_url: deploymentUrl, files: files.length });
+
+      // Pages builds are asynchronous. Poll briefly, then leave the deployment in
+      // a truthful building state for the dashboard to refresh later.
+      let providerDeployment = deployed;
+      let pollError = "";
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const stageStatus = String(providerDeployment.latest_stage?.status || "");
+        if (stageStatus === "success") break;
+        if (stageStatus === "failure" || stageStatus === "cancelled") {
+          throw new Error("Cloudflare deployment " + stageStatus + " at stage " + String(providerDeployment.latest_stage?.name || "unknown"));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          providerDeployment = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments/" + deployed.id, "GET");
+        } catch (error) {
+          pollError = error instanceof Error ? error.message : "Could not refresh deployment status";
+          break;
+        }
+      }
+      const finalStageStatus = String(providerDeployment.latest_stage?.status || "");
+      if (finalStageStatus === "success") {
+        await privateDb.from("deployments").update({
+          status: "success", deployment_url: String(providerDeployment.url || deploymentUrl),
+          completed_at: new Date().toISOString(), error_summary: null
+        }).eq("id", deployment.id);
+        await privateDb.from("website_uploads").update({ status: "deployed" }).eq("id", upload.id);
+        await db.from("website_projects").update({ status: "ready" }).eq("id", projectId).eq("owner_id", userId);
+        await audit("website.deployed", "website_project", projectId, { deployment_id: deployment.id, pages_url: pagesUrl });
+        return json({ ok: true, pending: false, deployment_id: deployment.id, pages_url: pagesUrl, deployment_url: String(providerDeployment.url || deploymentUrl), files: files.length });
+      }
+      await privateDb.from("deployment_logs").insert({ deployment_id: deployment.id, severity: "info", message: "Cloudflare accepted the deployment. Build is still running." + (pollError ? " Status check: " + pollError : "") });
+      return json({ ok: true, pending: true, deployment_id: deployment.id, pages_url: pagesUrl, deployment_url: deploymentUrl, files: files.length, message: "Cloudflare accepted the deployment; refresh its status shortly." });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Deployment failed";
       await privateDb.from("deployments").update({
@@ -709,6 +738,47 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       await db.from("website_projects").update({ status: "failed" }).eq("id", projectId).eq("owner_id", userId);
       return json({ error: message }, 502);
     }
+  }
+
+  if (action === "refresh-deployment") {
+    const deploymentId = String(input.deployment_id || "");
+    if (!deploymentId) return json({ error: "Deployment ID is required" }, 400);
+    const { data: record, error: recordError } = await privateDb.from("deployments")
+      .select("id,project_id,provider_deployment_id,status,website_upload_id")
+      .eq("id", deploymentId).maybeSingle();
+    if (recordError || !record) return json({ error: "Deployment not found" }, 404);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id,slug,pages_url").eq("id", record.project_id).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    if (record.status === "success" || record.status === "failed" || record.status === "cancelled") {
+      return json({ ok: true, status: record.status, pages_url: project.pages_url });
+    }
+    if (!record.provider_deployment_id) return json({ error: "Cloudflare has not returned a deployment reference yet" }, 409);
+    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured" }, 503);
+    const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments/" + record.provider_deployment_id, {
+      headers: { Authorization: "Bearer " + apiToken }
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.success === false) return json({ error: "Could not refresh Cloudflare deployment status" }, 502);
+    const provider = payload.result || {};
+    const stageStatus = String(provider.latest_stage?.status || "");
+    if (stageStatus === "success") {
+      await privateDb.from("deployments").update({ status: "success", deployment_url: provider.url || null, completed_at: new Date().toISOString(), error_summary: null }).eq("id", record.id);
+      if (record.website_upload_id) await privateDb.from("website_uploads").update({ status: "deployed" }).eq("id", record.website_upload_id);
+      await db.from("website_projects").update({ status: "ready" }).eq("id", project.id).eq("owner_id", userId);
+      await audit("website.deployment_completed", "website_project", project.id, { deployment_id: record.id });
+      return json({ ok: true, status: "success", pages_url: project.pages_url, deployment_url: provider.url || project.pages_url });
+    }
+    if (stageStatus === "failure" || stageStatus === "cancelled") {
+      const reason = "Cloudflare deployment " + stageStatus + " at stage " + String(provider.latest_stage?.name || "unknown");
+      await privateDb.from("deployments").update({ status: stageStatus === "cancelled" ? "cancelled" : "failed", error_summary: reason, completed_at: new Date().toISOString() }).eq("id", record.id);
+      await db.from("website_projects").update({ status: "failed" }).eq("id", project.id).eq("owner_id", userId);
+      await audit("website.deployment_failed", "website_project", project.id, { deployment_id: record.id, reason });
+      return json({ ok: true, status: stageStatus === "cancelled" ? "cancelled" : "failed", error: reason, pages_url: project.pages_url });
+    }
+    return json({ ok: true, status: "building", pages_url: project.pages_url, latest_stage: provider.latest_stage?.name || "queued" });
   }
 
   if (action === "register-website-upload") {
