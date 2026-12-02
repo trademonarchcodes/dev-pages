@@ -17,11 +17,11 @@ The Developer Partner workspace includes:
 No software can completely prevent an independent developer from taking a conversation off-platform or concealing a private agreement. The platform therefore uses traceability, controlled lead delivery and clear commercial terms rather than claiming an impossible technical guarantee.
 
 Current controls:
-1. Lead registration stores the Developer Partner owner and server-created timestamp. Developer Partners can create and view their own lead records; administrators manage lead status.
-2. A new lead creates an in-app notification for administrators. Status changes notify the Developer Partner who owns the lead.
+1. Administrators can assign DEVPAGES-sourced business leads directly to a Developer Partner. The record stores its owner and server-created timestamp; the assigned developer receives an in-app notification.
+2. Developer Partners can also register leads they source themselves. Administrators manage the lead pipeline and status; status changes notify the Developer Partner who owns the lead.
 3. Administrators can assign client website projects to a Developer Partner. Assignment is recorded in `project_members`, restricted to a user with the Developer Partner role, and generates an in-app notification.
-4. Client payments are recorded against a client-specific agreement. The platform calculates the fixed or percentage remittance due from the recorded amount.
-5. Remittances require administrator confirmation before the financial ledger is posted.
+4. Client payments are recorded against a client-specific agreement. The platform calculates the fixed or percentage remittance due from the recorded amount, and administrators are notified of new records.
+5. Remittances require administrator confirmation before the financial ledger is posted. Administrators are notified when a remittance is submitted; the Developer Partner is notified when it is confirmed or rejected.
 6. DEVPAGES-sourced client domain purchases should be placed and tracked through the DEVPAGES domain workflow. Hostinger registration and renewals remain manual as previously approved.
 
 Recommended operating policy:
