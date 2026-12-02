@@ -181,7 +181,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (rolesResult.error) return json({ error: "Could not verify account permissions" }, 500);
   const roles = (rolesResult.data || []).map((r: { role: string }) => r.role);
   const isAdmin = roles.includes("admin");
-  const isDeveloper = roles.includes("developer");
+  const isDeveloper = roles.includes("developer") || roles.includes("partner");
 
   const audit = async (actionName: string, entityType: string, entityId?: string, metadata = {}) => {
     await privateDb.from("audit_logs").insert({
@@ -427,7 +427,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const displayName=String(input.display_name||"").trim();
     const contactEmail=String(input.contact_email||"").trim().toLowerCase();
     if(!partnerId||!displayName||displayName.length>120|| (contactEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)))return json({error:"Enter a valid partner name and contact email."},400);
-    const {data,error}=await privateDb.from("partner_profiles").update({display_name:displayName,contact_email:contactEmail||null}).eq("id",partnerId).select("id,display_name,contact_email").maybeSingle();
+    const {data,error}=await privateDb.from("partner_profiles").upsert({id:partnerId,display_name:displayName,contact_email:contactEmail||null},{onConflict:"id"}).select("id,display_name,contact_email").single();
     if(error||!data)return json({error:error?.message||"Partner not found."},404);
     await audit("admin.partner_profile_updated","partner_profile",partnerId);
     return json({ok:true,partner:data});
@@ -435,12 +435,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "admin-list-partners") {
     if(!isAdmin)return json({error:"Administrator access required."},403);
-    const {data,error}=await privateDb.from("partner_profiles").select("*").order("created_at",{ascending:false}).limit(200);
-    if(error)return json({error:"Could not load partner profiles."},500);
-    const ids=(data||[]).map((x:any)=>x.id);
-    const {data:profiles}=ids.length?await db.from("profiles").select("id,full_name,email,phone").in("id",ids):{data:[]};
-    const {data:leads}=ids.length?await privateDb.from("partner_leads").select("partner_id,status").in("partner_id",ids):{data:[]};
-    return json({partners:(data||[]).map((x:any)=>({...x,profile:(profiles||[]).find((p:any)=>p.id===x.id)||null,lead_count:(leads||[]).filter((l:any)=>l.partner_id===x.id).length}))});
+    const {data:roleRows,error}=await db.from("user_roles").select("user_id").eq("role","developer").limit(500);
+    if(error)return json({error:"Could not load Developer Partner accounts."},500);
+    const ids=(roleRows||[]).map((x:any)=>x.user_id);
+    const [{data:profiles},{data:partnerRows},{data:leads}]=await Promise.all([
+      ids.length?db.from("profiles").select("id,full_name,email,phone").in("id",ids):Promise.resolve({data:[]}),
+      ids.length?privateDb.from("partner_profiles").select("*").in("id",ids):Promise.resolve({data:[]}),
+      ids.length?privateDb.from("partner_leads").select("partner_id,status").in("partner_id",ids):Promise.resolve({data:[]})
+    ]);
+    return json({partners:ids.map((id:string)=>{const profile=(profiles||[]).find((p:any)=>p.id===id)||null;const partner=(partnerRows||[]).find((p:any)=>p.id===id)||null;return {id,display_name:partner?.display_name||profile?.full_name||"Developer Partner",contact_email:partner?.contact_email||profile?.email||null,profile,lead_count:(leads||[]).filter((l:any)=>l.partner_id===id).length};})});
   }
 
   if (action === "bootstrap-admin") {
@@ -610,7 +613,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
 
   if (action === "create-partner-lead") {
-    if (!roles.includes("partner")) return json({error:"Partner access required"},403);
+    if (!isDeveloper) return json({error:"Developer Partner access required"},403);
+    const {error:profileError}=await privateDb.from("partner_profiles").upsert({id:userId,display_name:String(ctx.userClaims?.user_metadata?.full_name||"Developer Partner").slice(0,120),contact_email:email||null},{onConflict:"id"});
+    if(profileError)return json({error:"Could not initialize Developer Partner profile."},500);
     const business=String(input.business_name||"").trim();
     if(!business)return json({error:"Business name is required"},400);
     const {data,error}=await privateDb.from("partner_leads").insert({
@@ -624,7 +629,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "list-partner-leads") {
-    if (!roles.includes("partner") && !isAdmin) return json({error:"Partner or administrator access required"},403);
+    if (!isDeveloper && !isAdmin) return json({error:"Developer Partner or administrator access required"},403);
     let query=privateDb.from("partner_leads").select("*").order("created_at",{ascending:false}).limit(100);
     if(!isAdmin)query=query.eq("partner_id",userId);
     const {data,error}=await query;
