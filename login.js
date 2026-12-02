@@ -50,17 +50,9 @@
         refresh_token: result.refresh_token,
         user: result.user
       }));
-      const partnerResponse = await fetch("/api/partner", {
-        headers: { Authorization: "Bearer " + result.access_token },
-        cache: "no-store"
-      });
-      const partner = partnerResponse.ok ? await partnerResponse.json() : null;
-      const profile = partner?.profile;
-      const activePartner = profile?.status === "approved" && profile.agreement_signed_at &&
-        (["paid", "waived"].includes(profile.fee_status) || Number(profile.admin_granted) === 1);
-      location.replace(profile?.status === "approved"
-        ? (activePartner ? "/partner-dashboard.html" : "/partner-apply.html")
-        : "/account.html");
+      // Partner Developer Programme is paused. Member sign-in must not
+      // depend on that API or redirect members away from their workspace.
+      location.replace("/account.html");
     } catch (error) {
       show(friendly(error));
       busy(false);
