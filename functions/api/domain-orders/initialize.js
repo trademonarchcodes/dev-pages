@@ -74,7 +74,7 @@ export async function onRequestPost({ request, env }) {
       await env.DB.prepare("DELETE FROM domain_orders WHERE id=? AND user_id=? AND status='pending'").bind(orderId,user.id).run();
       throw new Error(payData.message || "Could not start checkout.");
     }
-    return json({ order_id: orderId, domain, amount_kobo: amountKobo, currency: "NGN", price_usd: livePrice.first_year, price_ngn: livePrice.first_year_ngn, supplier_price_usd: livePrice.supplier_first_year_usd, markup_ngn: 5000, authorization_url: payData.data.authorization_url, reference });
+    return json({ order_id: orderId, domain, amount_kobo: amountKobo, currency: "NGN", price_usd: livePrice.first_year, price_ngn: livePrice.first_year_ngn, authorization_url: payData.data.authorization_url, reference });
   } catch (error) {
     return json({ error: error.message || "Could not create domain order." }, 400);
   }
