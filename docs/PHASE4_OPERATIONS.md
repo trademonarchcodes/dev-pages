@@ -55,4 +55,4 @@ Notifications use the user's own row-scoped `public.notifications` records and t
 
 ## Remaining work
 
-Final responsive polish and complete customer, Developer Partner and administrator acceptance tests remain in Phase 4/Phase 5 respectively. Provider setup and live transaction tests remain gated by the Phase 3 operations guide.
+Responsive dashboard integration is complete. Full customer, Developer Partner and administrator acceptance tests remain in Phase 5. Provider setup and live transaction tests remain gated by the Phase 3 operations guide.
