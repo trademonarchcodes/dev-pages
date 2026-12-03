@@ -109,8 +109,17 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         period: Number(price.period || 1), period_unit: String(price.period_unit || "year")
       });
     }
-    const unique = Array.from(new Map(items.map(item => [item.tld, item])).values())
-      .sort((a, b) => a.tld.localeCompare(b.tld));
+    // Keep the customer-facing catalogue focused on commonly requested extensions.
+    // The full Hostinger catalogue is still fetched so pricing stays live; only
+    // these 15 useful options are exposed in the DEVPAGES dashboard.
+    const featuredTlds = [
+      "com", "com.ng", "ng", "net", "org", "co", "co.uk", "io",
+      "ai", "app", "dev", "xyz", "online", "store", "site"
+    ];
+    const byTld = new Map(items.map(item => [item.tld, item]));
+    const unique = featuredTlds
+      .map(tld => byTld.get(tld))
+      .filter((item): item is (typeof items)[number] => Boolean(item));
     if (!unique.length) return json({ error: "No domain prices were returned." }, 502, "no-store");
     return json({ items: unique, usd_ngn_rate: fxRate, last_updated: new Date().toISOString() }, 200, forceRefresh ? "no-store" : undefined);
   } catch {
