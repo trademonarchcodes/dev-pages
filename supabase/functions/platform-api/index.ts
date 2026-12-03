@@ -484,6 +484,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(planError||!plan)return json({error:"The selected hosting plan is unavailable."},404);
     if(!enabledCurrencies.includes(plan.currency))return json({error:"Paystack has not been enabled for "+plan.currency+" on this DEVPAGES account. Choose an enabled currency or configure the account first."},409);
     if(!Number.isSafeInteger(Number(plan.amount_minor))||Number(plan.amount_minor)<=0)return json({error:"This plan cannot be checked out online."},400);
+    if(!input.subscription_id && String(plan.interval || "").toLowerCase() !== "year") return json({error:"The first hosting period must be paid yearly. Monthly or yearly renewal choices become available after the first year."},409);
     const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,name").eq("id",projectId).eq("owner_id",userId).maybeSingle();
     if(projectError||!project)return json({error:"Website project not found or access denied."},404);
     const requestedSubscription=String(input.subscription_id||"");
@@ -1985,6 +1986,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "request-customer-domain") {
+    if (!isAdmin) return json({ error: "Domain requests now use the prepaid Domain Centre checkout. Select an available domain and continue to payment." }, 409);
     const domain = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
     const projectId = String(input.project_id || "") || null;
     if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
