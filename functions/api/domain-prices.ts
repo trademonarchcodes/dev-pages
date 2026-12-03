@@ -48,40 +48,45 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     const items: any[] = [];
     for (const item of catalog) {
       const prices = Array.isArray(item.prices) ? item.prices : [];
-      const price = prices.find((p: any) => String(p.currency || "").toUpperCase() === "USD") ||
-        prices.find((p: any) => String(p.currency || "").toUpperCase() === "NGN") || prices[0];
+      const usdPrice = prices.find((p: any) => String(p.currency || "").toUpperCase() === "USD");
+      const ngnPrice = prices.find((p: any) => String(p.currency || "").toUpperCase() === "NGN");
+      const price = usdPrice || ngnPrice || prices[0];
       if (!price) continue;
-      const currency = String(price.currency || "USD").toUpperCase();
-      const toNaira = (minor: unknown) => {
-        const value = Number(minor);
-        if (!Number.isFinite(value) || value < 0) return null;
-        const major = value / 100;
-        return Math.round((currency === "NGN" ? major : major * fxRate) + 5000);
+      const asMajor = (value: unknown) => {
+        const amount = Number(value);
+        return Number.isFinite(amount) && amount > 0 ? amount / 100 : null;
       };
-      const toDollar = (minor: unknown) => {
-        const value = Number(minor);
-        if (!Number.isFinite(value) || value < 0) return null;
-        const major = value / 100;
-        return Math.round(((currency === "USD" ? major : major / fxRate) + 3) * 100) / 100;
-      };
-      // Hostinger may return a zero first-period field for catalogue entries that
-      // do not have a valid introductory price. Never treat that as a free domain:
-      // fall back to the regular price in that case.
-      const firstPeriod = Number(price.first_period_price);
-      const regularPrice = Number(price.price);
-      const registration = Number.isFinite(firstPeriod) && firstPeriod > 0 ? firstPeriod : regularPrice;
+      const regularUsd = asMajor(usdPrice?.price);
+      const introUsd = asMajor(usdPrice?.first_period_price);
+      const regularNgn = asMajor(ngnPrice?.price);
+      const introNgn = asMajor(ngnPrice?.first_period_price);
+      const regularFallback = asMajor(price.price);
+      const introFallback = asMajor(price.first_period_price);
+      const baseUsd = regularUsd ?? (String(price.currency || "").toUpperCase() === "USD" ? regularFallback : null)
+        ?? (regularNgn !== null ? regularNgn / fxRate : regularFallback);
+      const baseNgn = regularNgn ?? (String(price.currency || "").toUpperCase() === "NGN" ? regularFallback : null)
+        ?? (regularUsd !== null ? regularUsd * fxRate : (regularFallback !== null ? regularFallback * fxRate : null));
+      const registrationUsd = introUsd ?? (String(price.currency || "").toUpperCase() === "USD" ? introFallback : null)
+        ?? (introNgn !== null ? introNgn / fxRate : baseUsd);
+      const registrationNgn = introNgn ?? (String(price.currency || "").toUpperCase() === "NGN" ? introFallback : null)
+        ?? (introUsd !== null ? introUsd * fxRate : baseNgn);
+      const total = (amount: number | null, markup: number) =>
+        amount === null || !Number.isFinite(amount) || amount <= 0 ? null : amount + markup;
       const rawName = String(item.name || item.id || "");
       const match = rawName.match(/\.([a-z0-9]+(?:\.[a-z0-9]+)*)\b/i) ||
         String(item.id || "").match(/domain-([a-z0-9-]+?)-(?:usd|ngn)-/i);
       const tld = match ? String(match[1]).toLowerCase().replace(/-/g, ".") :
         rawName.replace(/^.*domain\s*/i, "").replace(/^\./, "").toLowerCase();
       if (!tld || tld.length > 63 || tld === "pages.dev") continue;
-      if (!Number.isFinite(Number(registration)) || Number(registration) <= 0 ||
-          !Number.isFinite(regularPrice) || regularPrice <= 0) continue;
+      if (baseUsd === null && baseNgn === null) continue;
+      const regNgn = registrationNgn ?? (registrationUsd !== null ? registrationUsd * fxRate : baseNgn);
+      const regUsd = registrationUsd ?? (registrationNgn !== null ? registrationNgn / fxRate : baseUsd);
       items.push({
         tld, extension: "." + tld,
-        registration_ngn: toNaira(registration), renewal_ngn: toNaira(price.price),
-        registration_usd: toDollar(registration), renewal_usd: toDollar(price.price),
+        registration_ngn: total(regNgn, 5000) === null ? null : Math.round(total(regNgn, 5000)!),
+        renewal_ngn: total(baseNgn, 5000) === null ? null : Math.round(total(baseNgn, 5000)!),
+        registration_usd: total(regUsd, 3) === null ? null : Math.round(total(regUsd, 3)! * 100) / 100,
+        renewal_usd: total(baseUsd, 3) === null ? null : Math.round(total(baseUsd, 3)! * 100) / 100,
         period: Number(price.period || 1), period_unit: String(price.period_unit || "year")
       });
     }
