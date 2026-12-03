@@ -93,11 +93,14 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
 
       const total = (amount: number | null, markup: number) =>
         amount === null || !Number.isFinite(amount) || amount <= 0 ? null : amount + markup;
-      const rawName = String(item.name || item.id || "");
-      const match = rawName.match(/\\.([a-z0-9]+(?:\\.[a-z0-9]+)*)\\b/i) ||
-        String(item.id || "").match(/domain-([a-z0-9-]+?)-(?:usd|ngn)-/i);
-      const tld = match ? String(match[1]).toLowerCase().replace(/-/g, ".") :
-        rawName.replace(/^.*domain\\s*/i, "").replace(/^\\./, "").toLowerCase();
+      const rawName = String(item.name || item.tld || item.domain || item.id || "").trim().toLowerCase();
+      const rawId = String(item.id || "").trim().toLowerCase();
+      // Hostinger may return names as ".com", "com", or "Domain .com".
+      // Normalize punctuation first so all three forms resolve consistently.
+      const cleanName = rawName.replace(/\\\\/g, "").replace(/^.*?domain\\s*/i, "").trim();
+      const nameMatch = cleanName.match(/\\.?([a-z0-9]+(?:\\.[a-z0-9]+)*)$/i);
+      const idMatch = rawId.match(/domain[-_]([a-z0-9]+(?:[-.][a-z0-9]+)*)[-_](?:usd|ngn)[-_]/i);
+      const tld = String(nameMatch?.[1] || idMatch?.[1] || "").toLowerCase().replace(/-/g, ".");
       if (!tld || tld.length > 63 || tld === "pages.dev") continue;
       if (baseUsd === null && baseNgn === null) continue;
       items.push({
@@ -117,10 +120,14 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       "ai", "app", "dev", "xyz", "online", "store", "site"
     ];
     const byTld = new Map(items.map(item => [item.tld, item]));
-    const unique = featuredTlds
+    const featured = featuredTlds
       .map(tld => byTld.get(tld))
       .filter((item): item is (typeof items)[number] => Boolean(item));
-    if (!unique.length) return json({ error: "No domain prices were returned." }, 502, "no-store");
+    // If Hostinger's catalogue uses different extension labels, still show
+    // up to 15 valid priced extensions instead of returning an empty result.
+    const unique = (featured.length ? featured : Array.from(byTld.values())
+      .sort((a, b) => a.tld.localeCompare(b.tld)).slice(0, 15));
+    if (!unique.length) return json({ error: "Hostinger returned a catalogue, but no usable domain prices were found. Check the Hostinger catalogue format and API access." }, 502, "no-store");
     return json({ items: unique, usd_ngn_rate: fxRate, last_updated: new Date().toISOString() }, 200, forceRefresh ? "no-store" : undefined);
   } catch {
     return json({ error: "Could not load current domain prices. Please try again." }, 502, "no-store");
