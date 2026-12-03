@@ -95,3 +95,18 @@ footer{max-width:none;padding:28px max(calc((100% - 1200px)/2),28px);min-height:
 }
 
 .settings-note{margin:0;color:#8da5c0;font-size:11px;line-height:1.7}.workflow .button:disabled{opacity:.6;cursor:wait}
+
+
+/* Final mobile navigation visibility + stronger DEVPAGES brand sizing */
+.brand img{width:60px;height:60px}
+.nav{height:92px}
+@media(max-width:700px){
+  .nav{height:80px}
+  .nav .brand img{width:58px;height:58px}
+  .nav>.mobile-menu{display:grid!important;visibility:visible!important;opacity:1!important;z-index:100}
+  .nav>.mobile-menu>button{display:flex!important;visibility:visible!important;opacity:1!important;min-height:46px;align-items:center;justify-content:flex-start}
+  .nav>.mobile-menu>.button{justify-content:center!important}
+  .dashboard .side-brand .brand img,.dashboard.sidebar-collapsed .side-brand .brand img{width:58px;height:58px}
+}
+.dashboard .side-brand .brand img{width:58px;height:58px}
+.dashboard.sidebar-collapsed .side-brand .brand img{width:46px;height:46px}
