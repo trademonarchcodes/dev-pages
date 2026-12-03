@@ -680,8 +680,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
           if (!next.ok || nextPayload?.success === false) throw new Error("Could not read all Pages projects");
           projects.push(...(nextPayload.result || []));
         }
+        const { data: assignments } = await privateDb.from("devcloud_project_assignments").select("project_id,cloudflare_project_id").eq("devcloud_account_id", account.id);
+        const assignedIds = (assignments || []).map((item: any) => item.project_id);
+        const { data: platformProjects } = assignedIds.length
+          ? await db.from("website_projects").select("id,name,slug,pages_url,status").in("id", assignedIds)
+          : { data: [] };
         return { ...account, connected: true, project_count: projects.length, remaining: Math.max(0, account.capacity - projects.length),
-          projects: projects.map((p: any) => ({ name: p.name, subdomain: p.subdomain, created_on: p.created_on })) };
+          projects: projects.map((p: any) => ({ name: p.name, subdomain: p.subdomain, created_on: p.created_on })),
+          devpages_projects: platformProjects || [] };
       } catch (error) {
         return { ...account, connected: false, project_count: null, remaining: null, connection_error: error instanceof Error ? error.message : "Cloudflare connection failed" };
       }
