@@ -648,6 +648,73 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, role: "admin" });
   }
 
+  if (action === "admin-list-devclouds") {
+    if (!isAdmin) return json({ error: "Administrator access required" }, 403);
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!apiToken) return json({ error: "Cloudflare API token is not configured." }, 503);
+    const { data: accounts, error } = await privateDb.from("devcloud_accounts")
+      .select("id,name,account_id,capacity,is_active,created_at,updated_at").order("created_at", { ascending: true });
+    if (error) return json({ error: "Could not load DevCloud accounts: " + error.message }, 500);
+    const results = await Promise.all((accounts || []).map(async (account: any) => {
+      try {
+        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", {
+          headers: { Authorization: "Bearer " + apiToken }
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload?.success === false) return { ...account, connected: false, project_count: null, remaining: null,
+          connection_error: (payload?.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed" };
+        const projects = [...(payload.result || [])];
+        const pages = Number(payload.result_info?.total_pages || 1);
+        for (let page = 2; page <= pages; page++) {
+          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+          const nextPayload = await next.json().catch(() => ({}));
+          if (!next.ok || nextPayload?.success === false) throw new Error("Could not read all Pages projects");
+          projects.push(...(nextPayload.result || []));
+        }
+        return { ...account, connected: true, project_count: projects.length, remaining: Math.max(0, account.capacity - projects.length),
+          projects: projects.map((p: any) => ({ name: p.name, subdomain: p.subdomain, created_on: p.created_on })) };
+      } catch (error) {
+        return { ...account, connected: false, project_count: null, remaining: null, connection_error: error instanceof Error ? error.message : "Cloudflare connection failed" };
+      }
+    }));
+    return json({ accounts: results });
+  }
+
+  if (action === "admin-add-devcloud") {
+    if (!isAdmin) return json({ error: "Administrator access required" }, 403);
+    const name = String(input.name || "").trim();
+    const accountId = String(input.account_id || "").trim().toLowerCase();
+    const capacity = Number(input.capacity || 100);
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!name || name.length > 80 || !/^[a-f0-9]{32}$/.test(accountId) || !Number.isInteger(capacity) || capacity < 1 || capacity > 10000)
+      return json({ error: "Enter a valid DevCloud name, 32-character Cloudflare account ID and project capacity." }, 400);
+    if (!apiToken) return json({ error: "Cloudflare API token is not configured." }, 503);
+    const check = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+    const payload = await check.json().catch(() => ({}));
+    if (!check.ok || payload?.success === false) {
+      const detail = (payload?.errors || []).map((e: any) => e.message).join("; ");
+      return json({ error: "Cloudflare could not verify this account. Confirm the account ID and ensure the connected API token has Pages Read access." + (detail ? " " + detail : "") }, 400);
+    }
+    const { data, error } = await privateDb.from("devcloud_accounts").upsert({ name, account_id: accountId, capacity, is_active: true, updated_at: new Date().toISOString() }, { onConflict: "account_id" })
+      .select("id,name,account_id,capacity,is_active").single();
+    if (error) return json({ error: "Could not save DevCloud account: " + error.message }, 500);
+    await audit("devcloud.account_registered", "devcloud_account", data.id, { name, account_id: accountId, capacity });
+    return json({ ok: true, account: data });
+  }
+
+  if (action === "admin-update-devcloud") {
+    if (!isAdmin) return json({ error: "Administrator access required" }, 403);
+    const id = String(input.id || ""), name = String(input.name || "").trim(), capacity = Number(input.capacity);
+    const isActive = input.is_active === true;
+    if (!id || !name || name.length > 80 || !Number.isInteger(capacity) || capacity < 1 || capacity > 10000)
+      return json({ error: "Enter a valid name and project capacity." }, 400);
+    const { data, error } = await privateDb.from("devcloud_accounts").update({ name, capacity, is_active: isActive, updated_at: new Date().toISOString() })
+      .eq("id", id).select("id,name,account_id,capacity,is_active").maybeSingle();
+    if (error || !data) return json({ error: error?.message || "DevCloud account not found." }, 400);
+    await audit("devcloud.account_updated", "devcloud_account", id, { name, capacity, is_active: isActive });
+    return json({ ok: true, account: data });
+  }
+
   if (action === "admin-overview") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const tables = ["profiles","website_projects","orders","payments","external_domains","hosting_subscriptions","developer_remittances"];
@@ -1225,9 +1292,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const projectId = String(input.project_id || "");
     const uploadId = String(input.upload_id || "");
     if (!projectId || !uploadId) return json({ error: "Project and ZIP upload are required" }, 400);
-    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to Supabase Edge Function secrets." }, 503);
+    if (!apiToken) return json({ error: "Cloudflare deployment is not configured. Add CLOUDFLARE_API_TOKEN to Supabase Edge Function secrets." }, 503);
 
     const { data: project, error: projectError } = await db.from("website_projects")
       .select("id,owner_id,name,slug,cloudflare_project_id,pages_url,production_branch")
@@ -1235,6 +1301,48 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(project.slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(project.slug))
       return json({ error: "This .pages.dev address is invalid or reserved" }, 400);
+
+    let accountId = "";
+    const { data: existingAssignment, error: assignmentReadError } = await privateDb.from("devcloud_project_assignments")
+      .select("devcloud_account_id,devcloud_accounts(id,name,account_id,capacity,is_active)")
+      .eq("project_id", projectId).maybeSingle();
+    if (assignmentReadError) return json({ error: "Could not read the project's DevCloud assignment: " + assignmentReadError.message }, 500);
+    if (existingAssignment?.devcloud_accounts) {
+      const assigned = existingAssignment.devcloud_accounts as any;
+      if (!assigned.is_active) return json({ error: assigned.name + " is paused. Ask an administrator to reactivate it before deploying." }, 409);
+      accountId = assigned.account_id;
+    } else {
+      const { data: accounts, error: accountsError } = await privateDb.from("devcloud_accounts").select("id,name,account_id,capacity,is_active")
+        .eq("is_active", true).order("created_at", { ascending: true });
+      if (accountsError || !accounts?.length) return json({ error: "No active DevCloud account is configured. Ask an administrator to register one." }, 503);
+      let selected: any = null;
+      for (const account of accounts) {
+        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload?.success === false) continue;
+        const projects = [...(payload.result || [])];
+        const totalPages = Number(payload.result_info?.total_pages || 1);
+        for (let page = 2; page <= totalPages; page++) {
+          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+          const nextPayload = await next.json().catch(() => ({}));
+          if (next.ok && nextPayload?.success !== false) projects.push(...(nextPayload.result || []));
+        }
+        const existing = projects.find((p: any) => p.name === project.slug);
+        if (existing) { selected = { ...account, existing }; break; }
+        if (!selected && projects.length < account.capacity) selected = { ...account, existing: null };
+      }
+      if (!selected) return json({ error: "No connected DevCloud account has an available project slot. Add another account or increase its capacity." }, 409);
+      const { error: saveAssignmentError } = await privateDb.from("devcloud_project_assignments").insert({
+        project_id: projectId, devcloud_account_id: selected.id, cloudflare_project_id: selected.existing?.id || null
+      });
+      if (saveAssignmentError && !String(saveAssignmentError.message || "").toLowerCase().includes("duplicate"))
+        return json({ error: "Could not reserve a DevCloud project slot: " + saveAssignmentError.message }, 500);
+      accountId = selected.account_id;
+      if (selected.existing?.id && !project.cloudflare_project_id) {
+        await db.from("website_projects").update({ cloudflare_project_id: selected.existing.id,
+          pages_url: "https://" + String(selected.existing.subdomain || (project.slug + ".pages.dev")) }).eq("id", projectId);
+      }
+    }
 
     const { data: upload, error: uploadError } = await privateDb.from("website_uploads")
       .select("id,project_id,uploaded_by,storage_path,original_filename,file_size_bytes,status")
@@ -1291,6 +1399,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         }).eq("id", projectId).eq("owner_id", userId).is("cloudflare_project_id", null);
         if (linkError) throw new Error("Cloudflare project was created but could not be linked to DEVPAGES: " + linkError.message);
       }
+
+      await privateDb.from("devcloud_project_assignments").update({
+        cloudflare_project_id: cfProject.id, updated_at: new Date().toISOString()
+      }).eq("project_id", projectId);
 
       // Cloudflare requires a short-lived Pages upload JWT for asset-store operations.
       const uploadToken = await cf("/accounts/" + accountId + "/pages/projects/" + project.slug + "/upload-token", "GET");
