@@ -36,13 +36,14 @@ Deno.serve(async (req:Request)=>{
       if(sub.project_id){
         const {data:project,error:projectError}=await db.from("website_projects").select("id,slug").eq("id",sub.project_id).maybeSingle();
         if(projectError||!project?.slug)throw new Error("Could not identify the Cloudflare Pages project.");
-        const {data:domains,error:domainsError}=await priv.from("project_domains")
-          .select("id,hostname,verification_status,ssl_status")
-          .eq("project_id",sub.project_id).is("subscription_disconnected_at",null);
-        if(domainsError)throw new Error("Could not load project domains.");
+        const {data:domains,error:domainsError}=await priv.from("external_domains")
+          .select("id,domain_name,status,cloudflare_domain_status,cloudflare_domain_id")
+          .eq("project_id",sub.project_id).is("subscription_disconnected_at",null)
+          .not("cloudflare_domain_id","is",null);
+        if(domainsError)throw new Error("Could not load connected custom domains.");
         for(const domain of domains||[]){
-          const hostname=String(domain.hostname||"").toLowerCase();
-          if(!hostname||hostname.endsWith(".pages.dev"))continue;
+          const hostname=String(domain.domain_name||"").toLowerCase();
+          if(!hostname)continue;
           const accountId=Deno.env.get("CLOUDFLARE_ACCOUNT_ID")||"";
           const token=Deno.env.get("CLOUDFLARE_API_TOKEN")||"";
           if(!accountId||!token)throw new Error("Cloudflare Pages domain management is not configured.");
@@ -51,11 +52,11 @@ Deno.serve(async (req:Request)=>{
           const response=await fetch(endpoint,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
           const payload=await response.json().catch(()=>({}));
           if(!response.ok&&response.status!==404)throw new Error(String(payload?.errors?.[0]?.message||"Cloudflare could not disconnect "+hostname));
-          const {error:saveError}=await priv.from("project_domains").update({
+          const {error:saveError}=await priv.from("external_domains").update({
             subscription_disconnected_at:now.toISOString(),
-            subscription_previous_verification_status:domain.verification_status,
-            subscription_previous_ssl_status:domain.ssl_status,
-            verification_status:"suspended",ssl_status:"suspended"
+            subscription_previous_status:domain.status,
+            subscription_previous_cloudflare_domain_status:domain.cloudflare_domain_status,
+            status:"dns_pending",cloudflare_domain_status:"deactivated",cloudflare_domain_id:null
           }).eq("id",domain.id);
           if(saveError)throw new Error("Could not save the disconnected domain state.");
           domainsDisconnected++;
