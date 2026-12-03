@@ -1263,7 +1263,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         upsert: false, contentType: "application/zip"
       });
       if (storageError) return json({ error: "Could not store GitHub source archive: " + storageError.message }, 500);
-      const { data: upload, error: uploadError } = await privateDb.from("website_uploads").insert({
+      const { apiToken } = await cloudflareCredentialsForAccount(accountId);
+    if (!apiToken) return json({ error: "The assigned DevCloud account has no usable Cloudflare API token. Update it in Admin > DevClouds." }, 503);
+
+    const { data: upload, error: uploadError } = await privateDb.from("website_uploads").insert({
         project_id: projectId, uploaded_by: userId, storage_path: storagePath,
         original_filename: fullName.replace("/", "-") + ".zip", file_size_bytes: archive.byteLength, status: "uploaded"
       }).select("id").single();
@@ -1342,9 +1345,6 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const projectId = String(input.project_id || "");
     const uploadId = String(input.upload_id || "");
     if (!projectId || !uploadId) return json({ error: "Project and ZIP upload are required" }, 400);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!apiToken) return json({ error: "Cloudflare deployment is not configured. Add CLOUDFLARE_API_TOKEN to Supabase Edge Function secrets." }, 503);
-
     const { data: project, error: projectError } = await db.from("website_projects")
       .select("id,owner_id,name,slug,cloudflare_project_id,pages_url,production_branch")
       .eq("id", projectId).eq("owner_id", userId).maybeSingle();
@@ -1368,16 +1368,18 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if (accountsError || !accounts?.length) return json({ error: "No active DevCloud account is configured. Ask an administrator to register one." }, 503);
       let selected: any = null;
       for (const account of accounts) {
-        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+        const credentials = await cloudflareCredentialsForAccount(account.account_id);
+        if (!credentials.apiToken) return json({ error: account.name + " has no API token stored. Add its Cloudflare API token in Admin > DevClouds." }, 503);
+        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + credentials.apiToken } });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok || payload?.success === false) {
           const detail = (payload?.errors || []).map((e: any) => e.message).join("; ");
-          return json({ error: "Could not verify " + account.name + ". Check the shared Cloudflare API token's Pages Read access before allocating a project." + (detail ? " " + detail : "") }, 502);
+          return json({ error: "Could not verify " + account.name + ". Confirm its Cloudflare token has Pages Read and Edit access." + (detail ? " " + detail : "") }, 502);
         }
         const projects = [...(payload.result || [])];
         const totalPages = Number(payload.result_info?.total_pages || 1);
         for (let page = 2; page <= totalPages; page++) {
-          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + credentials.apiToken } });
           const nextPayload = await next.json().catch(() => ({}));
           if (!next.ok || nextPayload?.success === false) return json({ error: "Could not read the complete project list for " + account.name + ". Check Cloudflare Pages Read access." }, 502);
           projects.push(...(nextPayload.result || []));
@@ -1638,25 +1640,21 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
       return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is reserved by DEVPAGES and cannot be registered." });
     }
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!apiToken) return json({ error: "Address availability check requires Cloudflare configuration." }, 503);
     const { data: registeredAccounts, error: accountError } = await privateDb.from("devcloud_accounts").select("account_id,name");
     if (accountError) return json({ error: "Could not load connected DevCloud accounts." }, 500);
-    const accountIds = (registeredAccounts || []).map((account: any) => account.account_id);
-    if (!accountIds.length) {
-      const legacy = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
-      if (legacy) accountIds.push(legacy);
-    }
-    if (!accountIds.length) return json({ error: "No Cloudflare account is configured." }, 503);
-    for (const accountId of accountIds) {
-      const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + slug, {
-        headers: { Authorization: "Bearer " + apiToken }
+    const accountsToCheck = registeredAccounts?.length ? registeredAccounts : [{ account_id: Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "", name: "Default Cloudflare account" }];
+    if (!accountsToCheck.some((account: any) => account.account_id)) return json({ error: "No Cloudflare account is configured." }, 503);
+    for (const account of accountsToCheck) {
+      const credentials = await cloudflareCredentialsForAccount(account.account_id);
+      if (!credentials.apiToken) return json({ error: account.name + " has no API token configured, so DEVPAGES cannot confirm address availability across all accounts." }, 503);
+      const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects/" + slug, {
+        headers: { Authorization: "Bearer " + credentials.apiToken }
       });
       const payload = await response.json().catch(() => ({}));
       if (response.status === 404) continue;
       if (!response.ok || payload?.success === false) {
         const details = Array.isArray(payload?.errors) ? payload.errors.map((item: any) => String(item.message || item.code || "")).filter(Boolean).join("; ") : "";
-        return json({ error: "Cloudflare could not verify availability across all DevCloud accounts (HTTP " + response.status + ")." + (details ? " " + details : "") }, 502);
+        return json({ error: "Cloudflare could not verify availability in " + account.name + " (HTTP " + response.status + ")." + (details ? " " + details : "") }, 502);
       }
       return json({ available: false, reason: "This address is already provisioned in a DEVPAGES DevCloud account." });
     }
@@ -1819,9 +1817,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const { data: project, error: projectError } = await db.from("website_projects")
       .select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id", domain.project_id).eq("owner_id", userId).maybeSingle();
     if (projectError || !project || !project.cloudflare_project_id) return json({ error: "Deploy the selected website before attaching a custom domain." }, 409);
-    const accountId = await cloudflareAccountForProject(project.id);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!accountId || !apiToken) return json({ error: "Cloudflare Pages domain integration is not configured." }, 503);
+    const { accountId, apiToken } = await cloudflareCredentialsForProject(project.id);
+    if (!accountId || !apiToken) return json({ error: "Cloudflare Pages domain integration is not configured for the assigned DevCloud." }, 503);
     const base = "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/domains";
     const headers = { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" };
     let payload: any;
@@ -1944,9 +1941,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       return json({ ok: true, status: record.status, pages_url: project.pages_url });
     }
     if (!record.provider_deployment_id) return json({ error: "Cloudflare has not returned a deployment reference yet" }, 409);
-    const accountId = await cloudflareAccountForProject(record.project_id);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured" }, 503);
+    const { accountId, apiToken } = await cloudflareCredentialsForProject(record.project_id);
+    if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured for the assigned DevCloud" }, 503);
     const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments/" + record.provider_deployment_id, {
       headers: { Authorization: "Bearer " + apiToken }
     });
