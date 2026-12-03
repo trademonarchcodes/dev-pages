@@ -170,7 +170,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   const db = ctx.supabaseAdmin;
   let userClaims = ctx.userClaims;
   const authorization = req.headers.get("Authorization") || "";
-  const bearerToken = authorization.match(/^Bearer\\s+(.+)$/i)?.[1];
+  const bearerToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!userClaims?.sub && bearerToken) {
     const { data: authenticated, error: authenticationError } = await db.auth.getUser(bearerToken);
     if (!authenticationError && authenticated?.user) {
