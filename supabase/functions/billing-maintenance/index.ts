@@ -3,18 +3,24 @@ import { createClient } from "npm:@supabase/supabase-js@2.55.0";
 const reply = (body: unknown, status=200) => Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 Deno.serve(async (req:Request)=>{
   if(req.method!=="POST")return reply({error:"Method not allowed"},405);
-  const expected=Deno.env.get("BILLING_CRON_SECRET")||"";
-  const supplied=req.headers.get("x-devpages-cron-secret")||"";
-  if(expected.length<32||supplied.length!==expected.length||!crypto.subtle) return reply({error:"Unauthorized"},401);
-  const a=new TextEncoder().encode(expected),b=new TextEncoder().encode(supplied);
-  let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];
-  if(diff!==0)return reply({error:"Unauthorized"},401);
-
   const url=Deno.env.get("SUPABASE_URL")||"";
   const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
   if(!url||!key)return reply({error:"Billing maintenance is not configured"},503);
   const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const priv=db.schema("private");
+  const expected=Deno.env.get("BILLING_CRON_SECRET")||"";
+  const supplied=req.headers.get("x-devpages-cron-secret")||"";
+  let authorized=false;
+  if(expected.length>=32&&supplied.length===expected.length&&crypto.subtle){
+    const a=new TextEncoder().encode(expected),b=new TextEncoder().encode(supplied);
+    let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];
+    authorized=diff===0;
+  }
+  if(!authorized){
+    const {data,error}=await priv.rpc("verify_billing_cron_secret",{p_supplied:supplied});
+    authorized=!error&&data===true;
+  }
+  if(!authorized)return reply({error:"Unauthorized"},401);
   const now=new Date();
   const graceEnd=new Date(now.getTime()+7*86400000).toISOString();
   const {data:due,error:dueError}=await priv.from("hosting_subscriptions").select("id,customer_id,project_id").eq("status","active").not("current_period_end","is",null).lte("current_period_end",now.toISOString());
