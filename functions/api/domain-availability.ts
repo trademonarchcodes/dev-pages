@@ -14,7 +14,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
   if (!token) return json({ error: "Domain search is temporarily unavailable." }, 503);
   try {
     const body = await context.request.json() as { query?: string };
-    const input = String(body?.query || "").trim().toLowerCase().replace(/^https?:\\/\\//, "").replace(/^www\\./, "").replace(/\\/$/, "");
+    const input = String(body?.query || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "");
     if (!input || input.length > 253 || /[^a-z0-9.-]/.test(input)) return json({ error: "Enter a valid domain name." }, 400);
 
     let name = input;
@@ -31,7 +31,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         tlds = [input.slice(split + 1)];
       }
     }
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name) || !tlds.length || tlds.some(tld => !/^[a-z0-9]+(?:\\.[a-z0-9]+)*$/.test(tld))) {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name) || !tlds.length || tlds.some(tld => !/^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(tld))) {
       return json({ error: "Enter a valid name without spaces or special characters." }, 400);
     }
 
