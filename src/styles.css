@@ -22,3 +22,29 @@
 footer{max-width:none;padding:28px max(calc((100% - 1200px)/2),28px);min-height:92px}
 @media(max-width:900px){.nav{padding:0 22px}.nav-links{gap:13px!important}.nav-links button{font-size:11px!important}.hero{padding:60px 24px}.editorial .cards{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:700px){.nav{height:74px;padding:0 17px}.brand img{width:40px;height:40px}.brand>span{font-size:14px}.nav-links{display:none!important}.nav aside{gap:8px}.nav .login-link{display:none}.nav aside>.button{padding:11px 13px;font-size:11px}.nav aside>.button svg{width:14px}.hamb{display:grid!important}.mobile-menu{position:absolute;display:grid;top:calc(100% + 1px);left:0;right:0;padding:14px 17px 20px;background:#091321;border-bottom:1px solid #315477;box-shadow:0 24px 45px #0009;gap:5px}.mobile-menu>button:not(.button){display:flex;align-items:center;width:100%;padding:14px 12px;border:0;border-radius:7px;background:transparent;color:#c5d8ed;text-align:left;font-size:14px}.mobile-menu>button:hover{background:#122b45}.mobile-menu .button{justify-content:center;margin-top:8px}.hero{min-height:0;padding:60px 19px 55px;gap:22px}.hero h1{font-size:clamp(43px,11vw,58px);margin:20px 0}.hero p{font-size:14px}.hero .button{margin:4px 5px 4px 0;padding:13px 14px;font-size:11px}.visual{height:280px}.visual article{padding:20px;width:88%;transform:rotate(-2deg)}.visual .orbit{width:280px;height:210px}.visual article code{font-size:10px}.strip{font-size:8px;letter-spacing:.04em}.features,.page{padding:70px 19px}.features h2{font-size:39px}.features>div,.editorial .cards,.page>.cards{grid-template-columns:1fr}.features article,.cards article{padding:22px}.band{padding:55px 20px}.band h2{font-size:33px}.inner-band{margin:50px -19px -70px}.about-panel{grid-template-columns:1fr;margin:35px 0}.about-panel>div{padding:24px}.page h1{font-size:46px}.auth{padding:45px 18px}footer{padding:24px 18px;gap:10px}footer .brand{width:100%}footer>span{width:auto!important}}
+
+
+/* DEVPAGES feature cards: functional interface illustrations, not stock photography */
+.features>div{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.feature-card{position:relative;overflow:hidden;min-width:0}
+.feature-card .feature-icon{margin-top:18px}
+.feature-art{height:142px;margin:-4px -4px 12px;padding:12px;display:grid;place-items:center;border-radius:10px;background:radial-gradient(ellipse at 50% 0%,#1b6bb344,transparent 70%),#081321;overflow:hidden}
+.art-window{position:relative;width:min(100%,260px);min-height:108px;padding:19px 14px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border:1px solid #31577c;border-radius:9px;background:linear-gradient(145deg,#12243a,#091321);box-shadow:0 12px 28px #0007;transition:transform .25s ease,box-shadow .25s ease}
+.feature-card:hover .art-window{transform:translateY(-4px) scale(1.025);box-shadow:0 14px 35px #147de533}
+.art-window>svg{width:25px;height:25px;color:#69c7ff}
+.art-window>b{font:10px 'DM Mono';color:#e3f2ff;letter-spacing:.02em;text-align:center}
+.art-window>small{font:8px 'DM Mono';letter-spacing:.13em;color:#6ec6ff}
+.art-dots{position:absolute;top:8px;left:10px;display:flex;gap:4px}
+.art-dots i{width:5px;height:5px;border-radius:50%;background:#426b91}
+.art-address .art-window{border-color:#3284c5}.art-hosting .art-window{box-shadow:0 0 24px #147de522}
+.address-workspace{max-width:780px}
+.address-preview{display:grid;gap:8px;margin:12px 0 18px;padding:20px;border:1px solid #2c5277;border-radius:10px;background:linear-gradient(110deg,#0a192a,#102b47)}
+.address-preview span,.address-preview small{font:9px 'DM Mono';letter-spacing:.14em;color:#79bce9}
+.address-preview strong{font-size:clamp(18px,4vw,27px);overflow-wrap:anywhere;color:#f0f7ff}
+.address-help{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:26px}
+.address-help article{padding:17px;border:1px solid #263f5d;border-radius:9px;background:#0b1726}
+.address-help svg{color:#67c4ff;width:21px;height:21px}
+.address-help b{display:block;margin:10px 0 5px;font-size:12px}
+.address-help p{font-size:11px;color:#8ea4bd;line-height:1.6;margin:0}
+@media(max-width:900px){.features>div{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.features>div{grid-template-columns:1fr}.feature-art{height:150px}.address-help{grid-template-columns:1fr}}
