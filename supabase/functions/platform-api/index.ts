@@ -2003,8 +2003,18 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const domainOrderId = String(input.domain_order_id || "");
     const { data: domainOrder, error: domainOrderError } = await privateDb.from("domain_orders").select("*")
       .eq("id", domainOrderId).eq("customer_id", userId).maybeSingle();
-    if (domainOrderError || !domainOrder || domainOrder.order_type !== "registration" || domainOrder.status !== "pending_payment" || domainOrder.order_id) {
+    if (domainOrderError || !domainOrder || domainOrder.order_type !== "registration" || domainOrder.status !== "pending_payment") {
       return json({ error: "This saved domain order is unavailable or already being paid." }, 404);
+    }
+    if (domainOrder.order_id) {
+      const { data: existingPayment } = await privateDb.from("payments").select("status,checkout_url").eq("id", domainOrder.paystack_payment_id).maybeSingle();
+      if (existingPayment?.status === "pending" && existingPayment.checkout_url) {
+        return json({ ok: true, domain_order_id: domainOrder.id, authorization_url: existingPayment.checkout_url, resumed: true });
+      }
+      if (existingPayment?.status === "succeeded") {
+        return json({ ok: true, domain_order_id: domainOrder.id, already_paid: true, message: "Payment is already confirmed. Refresh your domain orders for registration status." });
+      }
+      await privateDb.from("domain_orders").update({ order_id: null, paystack_reference: null, paystack_payment_id: null, updated_at: new Date().toISOString() }).eq("id", domainOrder.id);
     }
     if (!enabledCurrencies.includes(domainOrder.currency)) return json({ error: "Paystack has not been enabled for " + domainOrder.currency + ". Choose an enabled currency or configure the account first." }, 409);
     const { data: salesRow } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
