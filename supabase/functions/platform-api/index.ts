@@ -626,7 +626,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
           return json({ ok: true, domain_order: { id: domainOrder.id, status: domainOrder.status, domain_name: domainOrder.domain_name }, already_processed: true });
         }
         const now = new Date().toISOString();
-        await privateDb.from("payments").update({ status: "settled", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
+        await privateDb.from("payments").update({ status: "succeeded", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
         await privateDb.from("orders").update({ status: "paid", paid_at: now }).eq("id", payment.order_id);
         await privateDb.from("domain_orders").update({ status: "paid", updated_at: now }).eq("id", domainOrder.id);
         if (testPayment) {
@@ -1967,13 +1967,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const markupMinor = Math.round(markupMajor * 100);
     const registrarCostMinor = customerMinor - markupMinor;
     if (!Number.isSafeInteger(customerMinor) || registrarCostMinor <= 0) return json({ error: "The current Hostinger price is unavailable for this domain." }, 409);
-    const availabilityBase = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "");
-    const availabilityResponse = await fetch(availabilityBase + "/api/domain-availability", {
-      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ query: domain })
+    const hostingerToken = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    if (!hostingerToken) return json({ error: "Hostinger's secure API connection is not configured yet. Your saved selection has not been charged." }, 503);
+    const availabilityResponse = await fetch("https://developers.hostinger.com/api/domains/v1/availability", {
+      method: "POST", headers: { Authorization: "Bearer " + hostingerToken, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: domain.slice(0, -(tld.length + 1)), tlds: [tld], with_alternatives: false })
     });
     const availabilityPayload = await availabilityResponse.json().catch(() => ({}));
-    const availableItems = Array.isArray(availabilityPayload?.results) ? availabilityPayload.results : Array.isArray(availabilityPayload) ? availabilityPayload : Array.isArray(availabilityPayload?.data) ? availabilityPayload.data : [];
+    const availableItems = Array.isArray(availabilityPayload) ? availabilityPayload : Array.isArray(availabilityPayload?.data) ? availabilityPayload.data : Array.isArray(availabilityPayload?.result) ? availabilityPayload.result : [];
     const checked = availableItems.find((item: any) => String(item?.domain || "").toLowerCase() === domain);
     if (!availabilityResponse.ok || checked?.is_available !== true) return json({ error: "Hostinger could not confirm that this domain is available. Search again before saving it." }, 409);
     const { data: saved, error } = await privateDb.from("domain_orders").insert({
