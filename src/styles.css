@@ -116,7 +116,7 @@ footer{max-width:none;padding:28px max(calc((100% - 1200px)/2),28px);min-height:
 .domain-currency-switch{display:inline-flex;gap:6px;padding:5px;margin:10px 0 16px;background:#081321;border:1px solid #294665;border-radius:9px;width:max-content;max-width:100%}
 .domain-currency-switch button{border:1px solid transparent;background:transparent;color:#9db2ca;padding:10px 15px;border-radius:6px;font-size:12px;font-weight:700}
 .domain-currency-switch button.active{background:#123b67;border-color:#347fc0;color:#fff}
-.domain-price-grid{display:flex;flex-direction:column;gap:7px}.domain-price-grid>.domain-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 12px;padding:12px 14px}.domain-price-grid>.domain-row>small{grid-column:1/-1}
+.domain-price-grid{display:flex;flex-direction:column;gap:7px}.domain-price-grid>.domain-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 12px;padding:12px 14px}.domain-price-grid>.domain-row>small{grid-column:1/-1}.domain-price-grid>.domain-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 12px;padding:12px 14px}.domain-price-grid>.domain-row>small{grid-column:1/-1}
 .domain-price-grid .domain-row{margin:0;min-width:0}
 .domain-price-grid .domain-row strong{font-size:20px;color:#f3f8ff;overflow-wrap:anywhere}
 .features-page{padding-top:85px}
