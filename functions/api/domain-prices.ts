@@ -64,13 +64,20 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         const major = value / 100;
         return Math.round(((currency === "USD" ? major : major / fxRate) + 3) * 100) / 100;
       };
-      const registration = price.first_period_price ?? price.price;
+      // Hostinger may return a zero first-period field for catalogue entries that
+      // do not have a valid introductory price. Never treat that as a free domain:
+      // fall back to the regular price in that case.
+      const firstPeriod = Number(price.first_period_price);
+      const regularPrice = Number(price.price);
+      const registration = Number.isFinite(firstPeriod) && firstPeriod > 0 ? firstPeriod : regularPrice;
       const rawName = String(item.name || item.id || "");
       const match = rawName.match(/\.([a-z0-9]+(?:\.[a-z0-9]+)*)\b/i) ||
         String(item.id || "").match(/domain-([a-z0-9-]+?)-(?:usd|ngn)-/i);
       const tld = match ? String(match[1]).toLowerCase().replace(/-/g, ".") :
         rawName.replace(/^.*domain\s*/i, "").replace(/^\./, "").toLowerCase();
-      if (!tld || tld.length > 63) continue;
+      if (!tld || tld.length > 63 || tld === "pages.dev") continue;
+      if (!Number.isFinite(Number(registration)) || Number(registration) <= 0 ||
+          !Number.isFinite(regularPrice) || regularPrice <= 0) continue;
       items.push({
         tld, extension: "." + tld,
         registration_ngn: toNaira(registration), renewal_ngn: toNaira(price.price),
