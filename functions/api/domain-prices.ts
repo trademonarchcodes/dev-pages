@@ -96,9 +96,8 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       const rawName = String(item.name || item.tld || item.domain || item.id || "").trim().toLowerCase();
       const rawId = String(item.id || "").trim().toLowerCase();
       // Hostinger may return names as ".com", "com", or "Domain .com".
-      // Normalize punctuation first so all three forms resolve consistently.
-      const cleanName = rawName.replace(/\\\\/g, "").replace(/^.*?domain\\s*/i, "").trim();
-      const nameMatch = cleanName.match(/\\.?([a-z0-9]+(?:\\.[a-z0-9]+)*)$/i);
+      const cleanName = rawName.replace(/\\/g, "").replace(/^.*?domain\s*/i, "").trim();
+      const nameMatch = cleanName.match(/\.?([a-z0-9]+(?:\.[a-z0-9]+)*)$/i);
       const idMatch = rawId.match(/domain[-_]([a-z0-9]+(?:[-.][a-z0-9]+)*)[-_](?:usd|ngn)[-_]/i);
       const tld = String(nameMatch?.[1] || idMatch?.[1] || "").toLowerCase().replace(/-/g, ".");
       if (!tld || tld.length > 63 || tld === "pages.dev") continue;
