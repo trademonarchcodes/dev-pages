@@ -362,6 +362,80 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return payload.data || {};
   };
 
+  const hostingerDomainRegistration = async (domainOrder: any) => {
+    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    if (!token) {
+      await privateDb.from("domain_orders").update({
+        status: "paid", admin_notes: "Customer payment verified. Hostinger API token is not configured yet; registration is waiting for registrar setup.",
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "paid", registrar_ready: false, message: "Payment confirmed. Domain registration will begin when the Hostinger connection is configured." };
+    }
+    const snapshot = domainOrder.price_snapshot || {};
+    const itemId = String(snapshot.item_id || "");
+    if (!itemId) throw new Error("The saved Hostinger catalogue item is missing. Contact DEVPAGES support before retrying.");
+    await privateDb.from("domain_orders").update({
+      status: "registration_pending", admin_notes: "Customer payment verified. Hostinger registration request submitted.",
+      updated_at: new Date().toISOString()
+    }).eq("id", domainOrder.id);
+    const response = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: domainOrder.domain_name, item_id: itemId })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 202) {
+      await privateDb.from("domain_orders").update({
+        status: "registration_pending", registrar_reference: String(payload?.data?.id || payload?.id || ""),
+        admin_notes: "Hostinger accepted the order for asynchronous processing. Registration is not yet confirmed.",
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "registration_pending", registrar_ready: true, message: "Payment confirmed. Hostinger is processing the registration; DEVPAGES will show the domain as active only after Hostinger confirms it." };
+    }
+    if (!response.ok || payload?.status === false || payload?.success === false) {
+      const detail = String(payload?.message || payload?.error || "Hostinger could not complete the registration.");
+      await privateDb.from("domain_orders").update({
+        status: "paid", admin_notes: "Customer payment verified, but Hostinger registration needs attention: " + detail.slice(0, 700),
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "paid", registrar_ready: true, message: "Payment confirmed, but Hostinger needs attention before the domain can be activated. DEVPAGES has recorded the paid order safely." };
+    }
+    const listResponse = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio", {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+    });
+    const listPayload = await listResponse.json().catch(() => ({}));
+    const portfolio = Array.isArray(listPayload) ? listPayload : Array.isArray(listPayload?.data) ? listPayload.data : Array.isArray(listPayload?.result) ? listPayload.result : [];
+    const confirmed = portfolio.find((item: any) => String(item?.domain || item?.name || "").toLowerCase() === domainOrder.domain_name);
+    if (!listResponse.ok || !confirmed) {
+      await privateDb.from("domain_orders").update({
+        status: "registration_pending", registrar_reference: String(payload?.data?.id || payload?.id || ""),
+        admin_notes: "Hostinger accepted the purchase request, but the domain is not yet visible as registered in the Hostinger portfolio.",
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "registration_pending", registrar_ready: true, message: "Hostinger accepted the request. Registration is awaiting confirmation." };
+    }
+    const now = new Date();
+    const due = new Date(now);
+    due.setUTCFullYear(due.getUTCFullYear() + Math.max(1, Number(snapshot.period || 1)));
+    const { data: domainRow, error: domainError } = await privateDb.from("external_domains").upsert({
+      owner_id: domainOrder.customer_id, domain_name: domainOrder.domain_name, registrar: "hostinger",
+      registrar_reference: String(confirmed?.id || confirmed?.reference || payload?.data?.id || ""),
+      status: "active", registered_at: now.toISOString(), expires_at: due.toISOString(),
+      renewal_mode: "manual", purchase_currency: domainOrder.currency,
+      registrar_cost_minor: domainOrder.registrar_cost_minor,
+      customer_price_minor: domainOrder.customer_total_minor,
+      platform_margin_minor: domainOrder.markup_minor, registrant_email: domainOrder.price_snapshot?.registrant_email || email || null,
+      dns_records: []
+    }, { onConflict: "domain_name" }).select("id,domain_name,status,expires_at").single();
+    if (domainError || !domainRow) throw new Error("Hostinger confirmed the domain, but DEVPAGES could not save its ownership record. Support must reconcile this order.");
+    await privateDb.from("domain_orders").update({
+      domain_id: domainRow.id, status: "registered", registrar_reference: String(confirmed?.id || confirmed?.reference || payload?.data?.id || ""),
+      registrar_completed_at: now.toISOString(), due_at: due.toISOString(), completed_at: now.toISOString(),
+      admin_notes: "Hostinger portfolio confirms the domain is registered.", updated_at: now.toISOString()
+    }).eq("id", domainOrder.id);
+    return { status: "registered", registrar_ready: true, domain: domainRow, message: "Domain registered and confirmed by Hostinger." };
+  };
+
   if (action === "list-hosting-plans") {
     const { data, error } = await privateDb.from("hosting_plans").select("id,code,name,interval,currency,amount_minor,limits").eq("active",true).order("amount_minor");
     if (error) return json({ error: "Could not load hosting plans." }, 500);
@@ -471,6 +545,25 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},testPayment);
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
+      const { data: domainOrder } = await privateDb.from("domain_orders").select("*").eq("paystack_payment_id", payment.id).maybeSingle();
+      if (domainOrder) {
+        if (payment.status === "settled" || ["paid","registration_pending","registered","completed"].includes(domainOrder.status)) {
+          return json({ ok: true, domain_order: { id: domainOrder.id, status: domainOrder.status, domain_name: domainOrder.domain_name }, already_processed: true });
+        }
+        const now = new Date().toISOString();
+        await privateDb.from("payments").update({ status: "settled", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
+        await privateDb.from("orders").update({ status: "paid", paid_at: now }).eq("id", payment.order_id);
+        await privateDb.from("domain_orders").update({ status: "paid", updated_at: now }).eq("id", domainOrder.id);
+        if (testPayment) {
+          await audit("domain.test_payment_verified", "domain_order", domainOrder.id, { reference, currency: payment.currency });
+          return json({ ok: true, test_mode: true, domain_order: { id: domainOrder.id, domain_name: domainOrder.domain_name, status: "paid" },
+            message: "Test payment verified. No real Hostinger purchase was made." });
+        }
+        const registration = await hostingerDomainRegistration({ ...domainOrder, status: "paid" });
+        await audit("domain.payment_verified", "domain_order", domainOrder.id, { reference, currency: payment.currency, registrar_status: registration.status });
+        return json({ ok: true, domain_order: { id: domainOrder.id, domain_name: domainOrder.domain_name, status: registration.status },
+          registration, message: registration.message });
+      }
       if(testPayment){
         const settled=await privateDb.rpc("process_test_hosting_payment",{p_reference:reference,p_customer_id:userId});
         if(settled.error)return json({error:"Paystack test payment verified but hosting activation failed: "+settled.error.message},500);
@@ -1637,8 +1730,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug)) {
       return json({ available: false, address: slug ? slug + ".pages.dev" : null, reason: "Use 2–56 lowercase letters, numbers or hyphens for a .pages.dev address." });
     }
-    if (["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
-      return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is reserved by DEVPAGES and cannot be registered." });
+    if (["www","api","admin","devpages","devlyon","support","mail","ftp"].includes(slug)) {
+      return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is already in use or reserved and cannot be registered through DEVPAGES." });
     }
     const { data: registeredAccounts, error: accountError } = await privateDb.from("devcloud_accounts").select("account_id,name");
     if (accountError) return json({ error: "Could not load connected DevCloud accounts." }, 500);
@@ -1775,6 +1868,112 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (error) return json({ error: "Could not save domain pricing settings: " + error.message }, 500);
     await audit("domain.pricing_settings_updated", "platform_setting", "domain_pricing_settings", value);
     return json({ ok: true, settings: value });
+  }
+
+  if (action === "save-domain-for-later") {
+    const domain = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
+    const currency = String(input.currency || "NGN").toUpperCase();
+    const itemId = String(input.item_id || "");
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "A verified account email is required." }, 400);
+    if (!["NGN", "USD"].includes(currency) || !itemId || domain.length > 253 ||
+      !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
+      return json({ error: "Choose a valid available domain and currency." }, 400);
+    }
+    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    if (!token) return json({ error: "Hostinger domain search is not connected yet. Your selection cannot be saved until the Hostinger API connection is configured." }, 503);
+    const tld = domain.slice(domain.lastIndexOf(".") + 1);
+    const { data: catalogRow } = await privateDb.from("platform_settings").select("value").eq("key", "hostinger_domain_catalog").maybeSingle();
+    const catalogItems = catalogRow?.value?.items || [];
+    const price = catalogItems.find((item: any) => item.item_id === itemId && item.tld === tld);
+    if (!price) return json({ error: "The selected domain price has changed. Refresh the catalogue and select it again." }, 409);
+    const customerMajor = Number(currency === "NGN" ? price.registration_ngn : price.registration_usd);
+    const markupMajor = currency === "NGN" ? 5000 : 3;
+    const customerMinor = Math.round(customerMajor * 100);
+    const markupMinor = Math.round(markupMajor * 100);
+    const registrarCostMinor = customerMinor - markupMinor;
+    if (!Number.isSafeInteger(customerMinor) || registrarCostMinor <= 0) return json({ error: "The current Hostinger price is unavailable for this domain." }, 409);
+    const availabilityResponse = await fetch("https://developers.hostinger.com/api/domains/v1/availability", {
+      method: "POST", headers: { Authorization: "Bearer " + token, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: domain.slice(0, -(tld.length + 1)), tlds: [tld], with_alternatives: false })
+    });
+    const availabilityPayload = await availabilityResponse.json().catch(() => ({}));
+    const availableItems = Array.isArray(availabilityPayload) ? availabilityPayload : Array.isArray(availabilityPayload?.data) ? availabilityPayload.data : [];
+    const checked = availableItems.find((item: any) => String(item?.domain || "").toLowerCase() === domain);
+    if (!availabilityResponse.ok || checked?.is_available !== true) return json({ error: "Hostinger could not confirm that this domain is available. Search again before saving it." }, 409);
+    const { data: saved, error } = await privateDb.from("domain_orders").insert({
+      customer_id: userId, order_type: "registration", domain_name: domain, currency,
+      registrar_cost_minor: registrarCostMinor, markup_minor: markupMinor, processing_buffer_minor: 0,
+      customer_total_minor: customerMinor, status: "pending_payment", is_test: isTestAccount,
+      price_snapshot: { item_id: itemId, tld, period: Number(price.period || 1), period_unit: String(price.period_unit || "year"),
+        registration_price: customerMajor, renewal_ngn: price.renewal_ngn, renewal_usd: price.renewal_usd,
+        saved_for_later: true, currency, source: "Hostinger" }
+    }).select("id,domain_name,currency,customer_total_minor,status,created_at").single();
+    if (error || !saved) return json({ error: error?.code === "23505" ? "This domain already has a pending order." : "Could not save this domain. Please try again." }, 500);
+    await audit("domain.saved_for_later", "domain_order", saved.id, { domain_name: domain, currency });
+    return json({ ok: true, order: saved, message: "Domain saved. You can return to it and continue to payment later." });
+  }
+
+  if (action === "list-customer-domain-orders") {
+    const { data, error } = await privateDb.from("domain_orders")
+      .select("id,domain_id,order_type,domain_name,currency,customer_total_minor,status,due_at,created_at,price_snapshot")
+      .eq("customer_id", userId).order("created_at", { ascending: false }).limit(50);
+    if (error) return json({ error: "Could not load your saved domain orders." }, 500);
+    return json({ orders: (data || []).map((row: any) => ({ ...row, price_snapshot: { tld: row.price_snapshot?.tld, period: row.price_snapshot?.period, period_unit: row.price_snapshot?.period_unit, saved_for_later: row.price_snapshot?.saved_for_later === true } })) });
+  }
+
+  if (action === "create-domain-checkout") {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "A verified account email is required for checkout." }, 400);
+    const domainOrderId = String(input.domain_order_id || "");
+    const { data: domainOrder, error: domainOrderError } = await privateDb.from("domain_orders").select("*")
+      .eq("id", domainOrderId).eq("customer_id", userId).maybeSingle();
+    if (domainOrderError || !domainOrder || domainOrder.order_type !== "registration" || domainOrder.status !== "pending_payment" || domainOrder.order_id) {
+      return json({ error: "This saved domain order is unavailable or already being paid." }, 404);
+    }
+    if (!enabledCurrencies.includes(domainOrder.currency)) return json({ error: "Paystack has not been enabled for " + domainOrder.currency + ". Choose an enabled currency or configure the account first." }, 409);
+    const orderNumber = "DVP-DOM-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+    const { data: order, error: orderError } = await privateDb.from("orders").insert({
+      customer_id: userId, order_number: orderNumber, currency: domainOrder.currency,
+      subtotal_minor: domainOrder.customer_total_minor, total_minor: domainOrder.customer_total_minor,
+      status: "pending", is_test: isTestAccount
+    }).select("id,order_number").single();
+    if (orderError || !order) return json({ error: "Could not create the domain payment order." }, 500);
+    const { error: itemError } = await privateDb.from("order_items").insert({
+      order_id: order.id, description_snapshot: "Domain registration · " + domainOrder.domain_name,
+      quantity: 1, unit_amount_minor: domainOrder.customer_total_minor, total_amount_minor: domainOrder.customer_total_minor,
+      price_snapshot: domainOrder.price_snapshot
+    });
+    if (itemError) { await privateDb.from("orders").delete().eq("id", order.id); return json({ error: "Could not save the domain order price." }, 500); }
+    const reference = "DVPDOM" + crypto.randomUUID().replaceAll("-", "").slice(0, 26).toUpperCase();
+    const { data: payment, error: paymentError } = await privateDb.from("payments").insert({
+      order_id: order.id, provider: isTestAccount ? "test" : "paystack", provider_reference: reference,
+      idempotency_key: crypto.randomUUID(), currency: domainOrder.currency, amount_minor: domainOrder.customer_total_minor,
+      status: "initialized", is_test: isTestAccount
+    }).select("id").single();
+    if (paymentError || !payment) { await privateDb.from("orders").delete().eq("id", order.id); return json({ error: "Could not create the domain payment record." }, 500); }
+    await privateDb.from("domain_orders").update({
+      order_id: order.id, paystack_reference: reference, paystack_payment_id: payment.id,
+      status: "pending_payment", updated_at: new Date().toISOString()
+    }).eq("id", domainOrder.id);
+    try {
+      const appUrl = (Deno.env.get("DEVPAGES_APP_URL") || "").replace(/\/$/, "");
+      const checkout = await paystackRequest("/transaction/initialize", { method: "POST", body: JSON.stringify({
+        email, amount: domainOrder.customer_total_minor, currency: domainOrder.currency, reference,
+        callback_url: appUrl ? appUrl + "/billing/return" : undefined,
+        metadata: { platform: "DEVPAGES", order_id: order.id, domain_order_id: domainOrder.id, domain: domainOrder.domain_name }
+      }) });
+      const { error: saveError } = await privateDb.from("payments").update({
+        checkout_url: checkout.authorization_url, access_code: checkout.access_code, status: "pending"
+      }).eq("id", payment.id);
+      if (saveError) throw new Error("Checkout was created but its payment record could not be updated.");
+      await audit("domain.checkout_initialized", "domain_order", domainOrder.id, { currency: domainOrder.currency, amount_minor: domainOrder.customer_total_minor });
+      return json({ ok: true, order_id: order.id, domain_order_id: domainOrder.id, reference, authorization_url: checkout.authorization_url,
+        currency: domainOrder.currency, amount_minor: domainOrder.customer_total_minor });
+    } catch (error) {
+      await privateDb.from("payments").update({ status: "failed" }).eq("id", payment.id);
+      await privateDb.from("orders").update({ status: "failed" }).eq("id", order.id);
+      await privateDb.from("domain_orders").update({ order_id: null, paystack_reference: null, paystack_payment_id: null, status: "pending_payment" }).eq("id", domainOrder.id);
+      return json({ error: error instanceof Error ? error.message : "Could not initialize domain checkout." }, 502);
+    }
   }
 
   if (action === "list-customer-domains") {
