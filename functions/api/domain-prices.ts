@@ -47,40 +47,59 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
 
     const items: any[] = [];
     for (const item of catalog) {
-      const prices = Array.isArray(item.prices) ? item.prices : [];
-      const usdPrice = prices.find((p: any) => String(p.currency || "").toUpperCase() === "USD");
-      const ngnPrice = prices.find((p: any) => String(p.currency || "").toUpperCase() === "NGN");
+      const allPrices = Array.isArray(item.prices) ? item.prices : [];
+      // Domains are normally billed yearly. Prefer the yearly record so a
+      // monthly/other-period price can never be mistaken for the renewal.
+      const yearlyPrices = allPrices.filter((p: any) =>
+        String(p.period_unit || "").toLowerCase() === "year"
+      );
+      const prices = yearlyPrices.length ? yearlyPrices : allPrices;
+      const findCurrency = (currency: string) =>
+        prices.find((p: any) => String(p.currency || "").toUpperCase() === currency);
+      const usdPrice = findCurrency("USD");
+      const ngnPrice = findCurrency("NGN");
       const price = usdPrice || ngnPrice || prices[0];
       if (!price) continue;
       const asMajor = (value: unknown) => {
         const amount = Number(value);
         return Number.isFinite(amount) && amount > 0 ? amount / 100 : null;
       };
-      const regularUsd = asMajor(usdPrice?.price);
-      const introUsd = asMajor(usdPrice?.first_period_price);
-      const regularNgn = asMajor(ngnPrice?.price);
-      const introNgn = asMajor(ngnPrice?.first_period_price);
-      const regularFallback = asMajor(price.price);
-      const introFallback = asMajor(price.first_period_price);
-      const baseUsd = regularUsd ?? (String(price.currency || "").toUpperCase() === "USD" ? regularFallback : null)
-        ?? (regularNgn !== null ? regularNgn / fxRate : regularFallback);
-      const baseNgn = regularNgn ?? (String(price.currency || "").toUpperCase() === "NGN" ? regularFallback : null)
-        ?? (regularUsd !== null ? regularUsd * fxRate : (regularFallback !== null ? regularFallback * fxRate : null));
-      const registrationUsd = introUsd ?? (String(price.currency || "").toUpperCase() === "USD" ? introFallback : null)
-        ?? (introNgn !== null ? introNgn / fxRate : baseUsd);
-      const registrationNgn = introNgn ?? (String(price.currency || "").toUpperCase() === "NGN" ? introFallback : null)
-        ?? (introUsd !== null ? introUsd * fxRate : baseNgn);
+
+      // Hostinger catalog "price" is the standard recurring/renewal price;
+      // "first_period_price" is the first-registration price (often discounted).
+      const renewalUsdNative = asMajor(usdPrice?.price);
+      const renewalNgnNative = asMajor(ngnPrice?.price);
+      const firstUsdNative = asMajor(usdPrice?.first_period_price);
+      const firstNgnNative = asMajor(ngnPrice?.first_period_price);
+      const selectedCurrency = String(price.currency || "").toUpperCase();
+      const selectedRenewal = asMajor(price.price);
+      const selectedFirst = asMajor(price.first_period_price);
+
+      const baseUsd = renewalUsdNative ??
+        (selectedCurrency === "USD" ? selectedRenewal : null) ??
+        (renewalNgnNative !== null ? renewalNgnNative / fxRate :
+          (selectedRenewal !== null ? selectedRenewal * (selectedCurrency === "NGN" ? 1 / fxRate : 1) : null));
+      const baseNgn = renewalNgnNative ??
+        (selectedCurrency === "NGN" ? selectedRenewal : null) ??
+        (renewalUsdNative !== null ? renewalUsdNative * fxRate :
+          (selectedRenewal !== null ? selectedRenewal * (selectedCurrency === "USD" ? fxRate : 1) : null));
+
+      const regUsd = firstUsdNative ??
+        (selectedCurrency === "USD" ? selectedFirst : null) ??
+        (firstNgnNative !== null ? firstNgnNative / fxRate : baseUsd);
+      const regNgn = firstNgnNative ??
+        (selectedCurrency === "NGN" ? selectedFirst : null) ??
+        (firstUsdNative !== null ? firstUsdNative * fxRate : baseNgn);
+
       const total = (amount: number | null, markup: number) =>
         amount === null || !Number.isFinite(amount) || amount <= 0 ? null : amount + markup;
       const rawName = String(item.name || item.id || "");
-      const match = rawName.match(/\.([a-z0-9]+(?:\.[a-z0-9]+)*)\b/i) ||
+      const match = rawName.match(/\\.([a-z0-9]+(?:\\.[a-z0-9]+)*)\\b/i) ||
         String(item.id || "").match(/domain-([a-z0-9-]+?)-(?:usd|ngn)-/i);
       const tld = match ? String(match[1]).toLowerCase().replace(/-/g, ".") :
-        rawName.replace(/^.*domain\s*/i, "").replace(/^\./, "").toLowerCase();
+        rawName.replace(/^.*domain\\s*/i, "").replace(/^\\./, "").toLowerCase();
       if (!tld || tld.length > 63 || tld === "pages.dev") continue;
       if (baseUsd === null && baseNgn === null) continue;
-      const regNgn = registrationNgn ?? (registrationUsd !== null ? registrationUsd * fxRate : baseNgn);
-      const regUsd = registrationUsd ?? (registrationNgn !== null ? registrationNgn / fxRate : baseUsd);
       items.push({
         tld, extension: "." + tld,
         registration_ngn: total(regNgn, 5000) === null ? null : Math.round(total(regNgn, 5000)!),
