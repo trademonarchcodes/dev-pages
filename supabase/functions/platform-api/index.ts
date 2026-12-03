@@ -1263,10 +1263,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         upsert: false, contentType: "application/zip"
       });
       if (storageError) return json({ error: "Could not store GitHub source archive: " + storageError.message }, 500);
-      const { apiToken } = await cloudflareCredentialsForAccount(accountId);
-    if (!apiToken) return json({ error: "The assigned DevCloud account has no usable Cloudflare API token. Update it in Admin > DevClouds." }, 503);
-
-    const { data: upload, error: uploadError } = await privateDb.from("website_uploads").insert({
+      const { data: upload, error: uploadError } = await privateDb.from("website_uploads").insert({
         project_id: projectId, uploaded_by: userId, storage_path: storagePath,
         original_filename: fullName.replace("/", "-") + ".zip", file_size_bytes: archive.byteLength, status: "uploaded"
       }).select("id").single();
@@ -1400,6 +1397,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
           pages_url: "https://" + String(selected.existing.subdomain || (project.slug + ".pages.dev")) }).eq("id", projectId);
       }
     }
+
+    const { apiToken } = await cloudflareCredentialsForAccount(accountId);
+    if (!apiToken) return json({ error: "The assigned DevCloud account has no usable Cloudflare API token. Update it in Admin > DevClouds." }, 503);
 
     const { data: upload, error: uploadError } = await privateDb.from("website_uploads")
       .select("id,project_id,uploaded_by,storage_path,original_filename,file_size_bytes,status")
