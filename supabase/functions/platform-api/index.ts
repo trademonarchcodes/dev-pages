@@ -217,6 +217,103 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     });
   };
 
+  const cloudflarePagesCall = async (method: "GET" | "POST" | "DELETE", projectSlug: string, hostname: string) => {
+    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    if (!accountId || !apiToken) throw new Error("Cloudflare Pages domain management is not configured.");
+    const base = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) +
+      "/pages/projects/" + encodeURIComponent(projectSlug) + "/domains";
+    const url = base + (method === "POST" ? "" : "/" + encodeURIComponent(hostname));
+    const response = await fetch(url, {
+      method,
+      headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" },
+      ...(method === "POST" ? { body: JSON.stringify({ name: hostname }) } : {})
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (method === "DELETE" && response.status === 404) return {};
+    if (method === "POST" && response.status === 409) {
+      const check = await fetch(base + "/" + encodeURIComponent(hostname), {
+        headers: { Authorization: "Bearer " + apiToken }
+      });
+      const current = await check.json().catch(() => ({}));
+      if (check.ok && current?.success) return current.result || {};
+    }
+    if (!response.ok || payload?.success === false) {
+      throw new Error(String(payload?.errors?.[0]?.message || "Cloudflare Pages domain operation failed (" + response.status + ")."));
+    }
+    return payload?.result || {};
+  };
+
+  const reconnectProjectDomains = async (projectId: string) => {
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,slug").eq("id", projectId).maybeSingle();
+    if (projectError || !project?.slug) throw new Error("Cloudflare Pages project could not be identified.");
+    const { data: domains, error: domainsError } = await privateDb.from("external_domains")
+      .select("id,domain_name").eq("project_id", projectId).not("subscription_disconnected_at", "is", null);
+    if (domainsError) throw new Error("Could not load disconnected custom domains.");
+    const results: any[] = [];
+    for (const domain of domains || []) {
+      const hostname = String(domain.domain_name || "").toLowerCase();
+      if (!hostname) continue;
+      try {
+        const cfDomain = await cloudflarePagesCall("POST", project.slug, hostname);
+        const cfStatus = String(cfDomain.status || cfDomain.validation_data?.status || "pending");
+        const { error: saveError } = await privateDb.from("external_domains").update({
+          cloudflare_domain_id: cfDomain.id || null,
+          cloudflare_domain_status: cfStatus,
+          cloudflare_validation_data: cfDomain.validation_data || null,
+          cloudflare_verification_data: cfDomain.verification_data || null,
+          cloudflare_zone_tag: cfDomain.zone_tag || null,
+          status: cfStatus === "active" ? "active" : "dns_pending",
+          last_verified_at: new Date().toISOString(),
+          subscription_disconnected_at: null,
+          subscription_previous_status: null,
+          subscription_previous_cloudflare_domain_status: null
+        }).eq("id", domain.id);
+        if (saveError) throw new Error("Cloudflare reconnected the domain but DEVPAGES could not update its status.");
+        results.push({ hostname, status: cfStatus });
+      } catch (error) {
+        results.push({ hostname, error: error instanceof Error ? error.message : "Reconnect failed" });
+      }
+    }
+    return { ok: results.every((x) => !x.error), reconnected: results.filter((x) => !x.error).length, results };
+  };
+
+  const reconnectSubscriptionDomains = async (subscriptionId: string | undefined) => {
+    if (!subscriptionId) return { ok: true, reconnected: 0, results: [] };
+    const { data: subscription, error } = await privateDb.from("hosting_subscriptions")
+      .select("project_id").eq("id", subscriptionId).maybeSingle();
+    if (error || !subscription?.project_id) return { ok: true, reconnected: 0, results: [] };
+    return await reconnectProjectDomains(subscription.project_id);
+  };
+
+  const disconnectProjectDomains = async (projectId: string) => {
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,slug").eq("id", projectId).maybeSingle();
+    if (projectError || !project?.slug) throw new Error("Cloudflare Pages project could not be identified.");
+    const { data: domains, error: domainsError } = await privateDb.from("external_domains")
+      .select("id,domain_name,status,cloudflare_domain_status,cloudflare_domain_id")
+      .eq("project_id", projectId).is("subscription_disconnected_at", null).not("cloudflare_domain_id", "is", null);
+    if (domainsError) throw new Error("Could not load connected custom domains for disconnection.");
+    let disconnected = 0;
+    for (const domain of domains || []) {
+      const hostname = String(domain.domain_name || "").toLowerCase();
+      if (!hostname) continue;
+      await cloudflarePagesCall("DELETE", project.slug, hostname);
+      const { error: saveError } = await privateDb.from("external_domains").update({
+        subscription_disconnected_at: new Date().toISOString(),
+        subscription_previous_status: domain.status,
+        subscription_previous_cloudflare_domain_status: domain.cloudflare_domain_status,
+        status: "dns_pending",
+        cloudflare_domain_status: "deactivated",
+        cloudflare_domain_id: null
+      }).eq("id", domain.id);
+      if (saveError) throw new Error("Domain disconnected but DEVPAGES could not save its suspension state.");
+      disconnected++;
+    }
+    return { ok: true, disconnected };
+  };
+
   const enabledCurrencies = (Deno.env.get("PAYSTACK_ENABLED_CURRENCIES") || "NGN,USD").split(",").map((v) => v.trim().toUpperCase()).filter((v) => ["NGN","USD"].includes(v));
   // Test credentials are selected server-side for the exact designated account or an existing test transaction.
   const paystackRequest = async (path: string, init: RequestInit = {}, testMode = isTestAccount) => {
@@ -239,17 +336,36 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "admin-save-hosting-plan") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
-    const code=String(input.code||"").trim().toLowerCase();
-    const name=String(input.name||"").trim();
-    const interval=String(input.interval||"");
-    const currency=String(input.currency||"");
-    const amount=Number(input.amount_minor);
-    if(!/^[a-z0-9_-]{2,48}$/.test(code)||!name||name.length>120||!["month","year"].includes(interval)||!["NGN","USD"].includes(currency)||!Number.isSafeInteger(amount)||amount<=0)
-      return json({error:"Enter a valid plan name, code, monthly/yearly interval, currency and positive amount in minor units."},400);
-    const {data,error}=await privateDb.from("hosting_plans").upsert({code,name,interval,currency,amount_minor:amount,limits:input.limits&&typeof input.limits==="object"?input.limits:{},active:input.active!==false},{onConflict:"code,currency,interval"}).select("id,code,name,interval,currency,amount_minor,active").single();
-    if(error)return json({error:error.message},400);
-    await audit("billing.hosting_plan_saved","hosting_plan",data.id,{currency,interval,amount_minor:amount});
-    return json({ok:true,plan:data});
+    const baseCode = String(input.code || "").trim().toLowerCase().replace(/-(monthly|yearly)$/, "");
+    const name = String(input.name || "").trim();
+    const currency = String(input.currency || "").toUpperCase();
+    const annualAmount = Number(input.amount_minor);
+    if (!/^[a-z0-9_-]{2,40}$/.test(baseCode) || !name || name.length > 100 ||
+        String(input.interval || "year") !== "year" || !["NGN", "USD"].includes(currency) ||
+        !Number.isSafeInteger(annualAmount) || annualAmount <= 0) {
+      return json({ error: "Enter a valid plan name, annual price, base code and currency. Monthly pricing is calculated automatically." }, 400);
+    }
+    const currencyCode = currency.toLowerCase();
+    const annualCode = baseCode + "-" + currencyCode + "-yearly";
+    const monthlyCode = baseCode + "-" + currencyCode + "-monthly";
+    const monthlyAmount = Math.ceil(annualAmount * 2 / 12);
+    const limits = input.limits && typeof input.limits === "object" ? input.limits : {};
+    const { data: annual, error: annualError } = await privateDb.from("hosting_plans").upsert({
+      code: annualCode, name: name + " Yearly", interval: "year", currency,
+      amount_minor: annualAmount, limits: { ...limits, pricing_basis: "annual" }, active: input.active !== false
+    }, { onConflict: "code" }).select("id,code,name,interval,currency,amount_minor,active").single();
+    if (annualError || !annual) return json({ error: annualError?.message || "Could not save the annual hosting plan." }, 400);
+    const { data: monthly, error: monthlyError } = await privateDb.from("hosting_plans").upsert({
+      code: monthlyCode, name: name + " Monthly", interval: "month", currency,
+      amount_minor: monthlyAmount,
+      limits: { ...limits, pricing_basis: "annual", annual_amount_minor: annualAmount, monthly_multiplier: 2, billing_cycle_days: 30 },
+      active: input.active !== false
+    }, { onConflict: "code" }).select("id,code,name,interval,currency,amount_minor,active").single();
+    if (monthlyError || !monthly) return json({ error: monthlyError?.message || "Annual plan saved, but its monthly plan could not be saved." }, 500);
+    await audit("billing.hosting_plan_pair_saved", "hosting_plan", annual.id, {
+      currency, annual_amount_minor: annualAmount, monthly_amount_minor: monthlyAmount, monthly_formula: "annual / 12 * 2"
+    });
+    return json({ ok: true, plans: [annual, monthly], monthly_amount_minor: monthlyAmount });
   }
 
   if (action === "create-hosting-checkout") {
@@ -324,15 +440,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if(testPayment){
         const settled=await privateDb.rpc("process_test_hosting_payment",{p_reference:reference,p_customer_id:userId});
         if(settled.error)return json({error:"Paystack test payment verified but hosting activation failed: "+settled.error.message},500);
-        await audit("billing.test_payment_verified","payment",payment.id,{reference,currency:payment.currency});
-        return json({ok:true,settlement:settled.data,test_mode:true});
+        const domainReconnection = await reconnectSubscriptionDomains(settled.data?.subscription_id);
+        await audit("billing.test_payment_verified","payment",payment.id,{reference,currency:payment.currency,domains_reconnected:domainReconnection.reconnected||0});
+        return json({ok:true,settlement:settled.data,test_mode:true,domain_reconnection:domainReconnection});
       }
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)
         return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
       const result=await privateDb.rpc("process_paystack_success",{p_reference:reference,p_provider_transaction_id:Number(verified.id),p_amount_minor:Number(verified.amount),p_currency:String(verified.currency),p_fee_minor:Math.max(0,Math.min(Number(verified.fees||0),Number(verified.amount)-1))});
       if(result.error)return json({error:"Payment verified but settlement could not be recorded: "+result.error.message},500);
-      await audit("billing.payment_verified","payment",payment.id,{reference,currency:payment.currency});
-      return json({ok:true,settlement:result.data});
+      const domainReconnection = await reconnectSubscriptionDomains(result.data?.subscription_id);
+      await audit("billing.payment_verified","payment",payment.id,{reference,currency:payment.currency,domains_reconnected:domainReconnection.reconnected||0});
+      return json({ok:true,settlement:result.data,domain_reconnection:domainReconnection});
     }catch(error){return json({error:error instanceof Error?error.message:"Payment verification failed."},502);}
   }
 
@@ -421,19 +539,37 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "admin-run-subscription-maintenance") {
-    if(!isAdmin)return json({error:"Administrator access required."},403);
-    const now=new Date();
-    const {data:due,error:dueError}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("status","active").not("current_period_end","is",null).lte("current_period_end",now.toISOString());
-    if(dueError)return json({error:"Could not identify subscriptions due for renewal."},500);
-    for(const sub of due||[])await privateDb.from("hosting_subscriptions").update({status:"grace_period",grace_started_at:now.toISOString(),grace_ends_at:new Date(now.getTime()+7*86400000).toISOString()}).eq("id",sub.id).eq("status","active");
-    const {data:expired,error:expiredError}=await privateDb.from("hosting_subscriptions").select("id,project_id").eq("status","grace_period").not("grace_ends_at","is",null).lte("grace_ends_at",now.toISOString());
-    if(expiredError)return json({error:"Could not identify expired grace periods."},500);
-    for(const sub of expired||[]){
-      await privateDb.from("hosting_subscriptions").update({status:"suspended",suspended_at:now.toISOString()}).eq("id",sub.id).eq("status","grace_period");
-      if(sub.project_id)await db.from("website_projects").update({status:"suspended"}).eq("id",sub.project_id);
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const now = new Date();
+    const { data: due, error: dueError } = await privateDb.from("hosting_subscriptions")
+      .select("id,customer_id,project_id").eq("status","active").not("current_period_end","is",null).lte("current_period_end",now.toISOString());
+    if (dueError) return json({ error: "Could not identify subscriptions due for renewal." }, 500);
+    for (const sub of due || []) {
+      await privateDb.from("hosting_subscriptions").update({
+        status:"grace_period",grace_started_at:now.toISOString(),
+        grace_ends_at:new Date(now.getTime()+7*86400000).toISOString()
+      }).eq("id",sub.id).eq("status","active");
     }
-    await audit("billing.subscription_maintenance_run","hosting_subscription",undefined,{entered_grace:(due||[]).length,suspended:(expired||[]).length});
-    return json({ok:true,entered_grace:(due||[]).length,suspended:(expired||[]).length,note:"Run this action on a daily schedule to enforce the seven-day grace period."});
+    const { data: expired, error: expiredError } = await privateDb.from("hosting_subscriptions")
+      .select("id,project_id").eq("status","grace_period").not("grace_ends_at","is",null).lte("grace_ends_at",now.toISOString());
+    if (expiredError) return json({ error: "Could not identify expired grace periods." }, 500);
+    let suspended = 0;
+    for (const sub of expired || []) {
+      try {
+        if (sub.project_id) await disconnectProjectDomains(sub.project_id);
+        const { data: updated, error } = await privateDb.from("hosting_subscriptions")
+          .update({ status:"suspended",suspended_at:now.toISOString() })
+          .eq("id",sub.id).eq("status","grace_period").select("id").maybeSingle();
+        if (error) return json({ error: "Could not suspend an expired subscription." }, 500);
+        if (updated) suspended++;
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : "Domain disconnection failed; subscription remains in grace period." }, 502);
+      }
+    }
+    await audit("billing.subscription_maintenance_run","hosting_subscription",undefined,{
+      entered_grace:(due||[]).length,suspended,domain_only_disconnection:true
+    });
+    return json({ok:true,entered_grace:(due||[]).length,suspended,note:"Custom domains are detached after the seven-day grace period. Website files and the pages.dev address are retained."});
   }
 
   if (action === "list-developer-finance") {
@@ -583,6 +719,52 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }catch(error){return json({error:error instanceof Error?error.message:"Could not verify payment."},502);}
   }
 
+  if (action === "admin-create-developer-partner-code") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const hours = Number(input.expires_in_hours || 168);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return json({ error: "Choose an expiry between 1 hour and 30 days." }, 400);
+    const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const random = crypto.getRandomValues(new Uint8Array(12));
+    const raw = Array.from(random, (value) => alphabet[value % alphabet.length]).join("");
+    const code = "DVP-" + raw.slice(0,4) + "-" + raw.slice(4,8) + "-" + raw.slice(8,12);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+    const codeHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2,"0")).join("");
+    const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+    const { data, error } = await privateDb.from("developer_partner_invite_codes").insert({ code_hash: codeHash, created_by: userId, currency: "NGN", amount_minor: 1600000, expires_at: expiresAt }).select("id").single();
+    if (error) return json({ error: "Could not create invitation code: " + error.message }, 500);
+    await audit("developer.partner_invite_code_created", "developer_partner_invite_code", data.id, { expires_at: expiresAt, expires_in_hours: hours });
+    return json({ ok: true, invitation_code_id: data.id, token: code, expires_at: expiresAt, note: "Single-use Developer Partner application fee waiver. Share this code; it is displayed only once." });
+  }
+  if (action === "admin-list-developer-partner-codes") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const { data, error } = await privateDb.from("developer_partner_invite_codes").select("id,currency,amount_minor,expires_at,status,used_by,used_at,created_at,application_id").order("created_at", { ascending: false }).limit(100);
+    if (error) return json({ error: "Could not load invitation codes." }, 500);
+    return json({ codes: data || [] });
+  }
+  if (action === "admin-revoke-developer-partner-code") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const id = String(input.code_id || "");
+    if (!id) return json({ error: "Invitation code ID is required." }, 400);
+    const { data, error } = await privateDb.from("developer_partner_invite_codes").update({ status: "revoked" }).eq("id", id).eq("status", "active").is("used_at", null).select("id").maybeSingle();
+    if (error || !data) return json({ error: "Code could not be revoked. It may already be used, expired or revoked." }, 409);
+    await audit("developer.partner_invite_code_revoked", "developer_partner_invite_code", id);
+    return json({ ok: true });
+  }
+  if (action === "redeem-developer-partner-code") {
+    if (!userId) return json({ error: "Sign in to redeem an invitation code." }, 401);
+    if (isAdmin || isDeveloper) return json({ error: "This account already has a privileged role or Developer Partner access." }, 409);
+    const code = String(input.code || "").trim().toUpperCase();
+    if (!/^DVP-[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{4}$/.test(code)) return json({ error: "Enter a valid DEVPAGES invitation code." }, 400);
+    const { data: authRecord, error: authError } = await db.auth.admin.getUserById(userId);
+    if (authError || !authRecord?.user?.email_confirmed_at) return json({ error: "Verify your email address before redeeming an invitation code." }, 403);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+    const codeHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2,"0")).join("");
+    const displayName = String(ctx.userClaims?.user_metadata?.full_name || authRecord.user.user_metadata?.full_name || "");
+    const { data: redeemed, error } = await privateDb.rpc("redeem_developer_partner_invite_code", { p_code_hash: codeHash, p_user_id: userId, p_email: email, p_display_name: displayName });
+    if (error || !redeemed?.ok) return json({ error: error?.message || "Invitation code could not be redeemed." }, 400);
+    await audit("developer.partner_invite_code_redeemed", "developer_partner_invite_code", redeemed.invite_code_id, { application_id: redeemed.application_id });
+    return json({ ok: true, status: "approved", role: "developer", fee_waived: true, application_id: redeemed.application_id });
+  }
   if (action === "create-developer-invitation") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const inviteEmail = String(input.email || "").trim().toLowerCase();
@@ -600,27 +782,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ invitation_id:data.id, token, invitation_url:(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"")+"/?invite="+encodeURIComponent(token), expires_at:expires, note:"Share this email-bound, one-time invitation link securely. Email delivery is not configured." });
   }
 
-  if (action === "accept-developer-invitation") {
-    const token = String(input.token || "");
-    if (!token || !email) return json({ error: "Invitation token and verified account email are required" }, 400);
-    const { data: invitationAuth, error: invitationAuthError } = await db.auth.admin.getUserById(userId);
-    if (invitationAuthError || !invitationAuth?.user?.email_confirmed_at ||
-        String(invitationAuth.user.email || "").toLowerCase() !== email) {
-      return json({ error: "Verify the invited email address before accepting this invitation" }, 403);
-    }
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-    const tokenHash = Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
-    const { data: invite, error } = await privateDb.from("developer_invitations").select("*").eq("token_hash",tokenHash).eq("email",email).is("accepted_at",null).is("revoked_at",null).gt("expires_at",new Date().toISOString()).maybeSingle();
-    if (error || !invite) return json({ error: "Invitation is invalid, expired, revoked or belongs to another email" }, 400);
-    const { error: roleError } = await db.from("user_roles").upsert({user_id:userId,role:"developer",granted_by:invite.invited_by},{onConflict:"user_id,role"});
-    if (roleError) return json({ error: roleError.message }, 400);
-    const { error: updateError } = await privateDb.from("developer_invitations").update({accepted_at:new Date().toISOString()}).eq("id",invite.id).is("accepted_at",null);
-    if (updateError) return json({ error:updateError.message }, 400);
-    const fullName = String(ctx.userClaims?.user_metadata?.full_name || email.split("@")[0]);
-    const slug = (fullName.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"") || "developer") + "-" + userId.slice(0,6);
-    await db.from("developer_profiles").upsert({id:userId,slug,display_name:fullName},{onConflict:"id"});
-    await audit("developer.invitation_accepted","developer_invitation",invite.id);
-    return json({ ok:true, role:"developer" });
+  if (action === "accept-developer-invitation" || action === "create-developer-invitation") {
+    return json({ error: "Invitation links are no longer supported. Sign in and redeem a one-time code from your dashboard." }, 410);
   }
 
   if (action === "create-developer-agreement") {
@@ -1242,13 +1405,36 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ok:true});
   }
 
+  if (action === "admin-reconnect-project-domains") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const projectId = String(input.project_id || "");
+    if (!projectId) return json({ error: "Project ID is required." }, 400);
+    try {
+      const result = await reconnectProjectDomains(projectId);
+      await audit("billing.admin_reconnected_project_domains", "website_project", projectId, result);
+      return json({ ok: result.ok, ...result });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "Could not reconnect project domains." }, 502);
+    }
+  }
+
   if (action === "admin-list-projects") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
     const { data, error } = await db.from("website_projects")
       .select("id,owner_id,name,slug,status,source_type,pages_url,created_at")
       .order("created_at", { ascending: false }).limit(250);
     if (error) return json({ error: error.message }, 500);
-    return json({ projects: data || [] });
+    const projectIds = (data || []).map((project: any) => project.id);
+    const [subscriptions, domains] = await Promise.all([
+      projectIds.length ? privateDb.from("hosting_subscriptions").select("project_id,status,current_period_end,grace_ends_at").in("project_id",projectIds).order("created_at",{ascending:false}) : {data:[]},
+      projectIds.length ? privateDb.from("external_domains").select("project_id,domain_name,subscription_disconnected_at").in("project_id",projectIds) : {data:[]}
+    ]);
+    if (subscriptions.error || domains.error) return json({ error: "Could not load project subscription and domain status." }, 500);
+    return json({ projects: (data || []).map((project: any) => ({
+      ...project,
+      subscription: (subscriptions.data || []).find((item: any) => item.project_id === project.id) || null,
+      domain_disconnected: (domains.data || []).some((item: any) => item.project_id === project.id && item.subscription_disconnected_at)
+    })) });
   }
 
   if (action === "admin-transfer-project") {
@@ -1284,6 +1470,122 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ available: false, reason: "This address is already provisioned in the connected Cloudflare account." });
   }
 
+
+  if (action === "get-domain-prices" || action === "admin-refresh-domain-prices") {
+    const forceRefresh = action === "admin-refresh-domain-prices";
+    if (forceRefresh && !isAdmin) return json({ error: "Administrator access required." }, 403);
+    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+
+    const settingsKey = "domain_pricing_settings";
+    const { data: settingsRow } = await privateDb.from("platform_settings").select("value").eq("key", settingsKey).maybeSingle();
+    const settings = settingsRow?.value && typeof settingsRow.value === "object" ? settingsRow.value : {};
+    const fxRate = Number(settings.usd_ngn_rate || 1500);
+    if (!Number.isFinite(fxRate) || fxRate < 1 || fxRate > 100000) return json({ error: "The USD/NGN conversion rate is invalid. Update it in Admin > Pricing." }, 500);
+
+    const cacheKey = "hostinger_domain_catalog";
+    const { data: cachedRow } = await privateDb.from("platform_settings").select("value,updated_at").eq("key", cacheKey).maybeSingle();
+    const cached = cachedRow?.value && typeof cachedRow.value === "object" ? cachedRow.value : null;
+    const cacheAge = cachedRow?.updated_at ? Date.now() - new Date(cachedRow.updated_at).getTime() : Number.POSITIVE_INFINITY;
+    if (!forceRefresh && cached?.items && cached?.pricing_version === 2 && cacheAge < 15 * 60 * 1000) {
+      return json({ items: cached.items, usd_ngn_rate: fxRate, source: "Hostinger", last_updated: cachedRow.updated_at, cached: true });
+    }
+
+    const catalogueUrl = token
+      ? "https://developers.hostinger.com/api/billing/v1/catalog?category=DOMAIN&name=%2A"
+      : "https://devpagesdomain.pages.dev/api/hostinger-domain-catalog";
+    const hostingerResponse = await fetch(catalogueUrl, {
+      headers: token ? { Authorization: "Bearer " + token, Accept: "application/json" } : { Accept: "application/json" }
+    });
+    const hostingerPayload = await hostingerResponse.json().catch(() => null);
+    if (!hostingerResponse.ok || !hostingerPayload) {
+      return json({ error: "Hostinger could not return its domain catalogue. Check the API token permissions and try again." }, 502);
+    }
+    const catalog = Array.isArray(hostingerPayload) ? hostingerPayload : Array.isArray(hostingerPayload.data) ? hostingerPayload.data : Array.isArray(hostingerPayload.result) ? hostingerPayload.result : [];
+    if (!catalog.length) return json({ error: "Hostinger returned an empty domain catalogue. No prices were changed." }, 502);
+
+    const normalized: any[] = [];
+    for (const item of catalog) {
+      const prices = Array.isArray(item.prices) ? item.prices : [];
+      const price = prices.find((p: any) => String(p.currency || "").toUpperCase() === "USD") || prices.find((p: any) => String(p.currency || "").toUpperCase() === "NGN") || prices[0];
+      if (!price) continue;
+      const currency = String(price.currency || "USD").toUpperCase();
+      const toNaira = (minor: unknown) => {
+        const value = Number(minor);
+        if (!Number.isFinite(value) || value < 0) return null;
+        const major = value / 100;
+        const baseNgn = currency === "NGN" ? major : major * fxRate;
+        return Math.round(baseNgn + 5000);
+      };
+      const toDollar = (minor: unknown) => {
+        const value = Number(minor);
+        if (!Number.isFinite(value) || value < 0) return null;
+        const major = value / 100;
+        const baseUsd = currency === "USD" ? major : major / fxRate;
+        return Math.round((baseUsd + 3) * 100) / 100;
+      };
+      const registrationSource = price.first_period_price ?? price.price;
+      const registrationNgn = toNaira(registrationSource);
+      const renewalNgn = toNaira(price.price);
+      const registrationUsd = toDollar(registrationSource);
+      const renewalUsd = toDollar(price.price);
+      const rawName = String(item.name || item.id || "");
+      const tldMatch = rawName.match(/\.([a-z0-9]+(?:\.[a-z0-9]+)*)\b/i) ||
+        String(item.id || "").match(/domain-([a-z0-9-]+?)-(?:usd|ngn)-/i);
+      const tld = tldMatch ? String(tldMatch[1]).toLowerCase().replace(/-/g, ".") : rawName.replace(/^.*domain\s*/i, "").replace(/^\./, "").toLowerCase();
+      if (!tld || tld.length > 63) continue;
+      normalized.push({
+        tld, extension: "." + tld, display_name: rawName || "." + tld,
+        item_id: String(item.id || ""), currency,
+        registration_ngn: registrationNgn, registration_usd: registrationUsd,
+        renewal_ngn: renewalNgn, renewal_usd: renewalUsd,
+        period: Number(price.period || 1), period_unit: String(price.period_unit || "year")
+      });
+    }
+    const unique = Array.from(new Map(normalized.map((item) => [item.tld, item])).values()).sort((a, b) => a.tld.localeCompare(b.tld));
+    if (!unique.length) return json({ error: "Hostinger's catalogue did not contain readable domain prices. No prices were changed." }, 502);
+    const snapshot = { items: unique, source: "Hostinger", markup_ngn: 5000, markup_usd: 3, pricing_version: 2, usd_ngn_rate: fxRate, item_count: unique.length };
+    const { error: saveError } = await privateDb.from("platform_settings").upsert({
+      key: cacheKey, value: snapshot, updated_by: userId, updated_at: new Date().toISOString()
+    }, { onConflict: "key" });
+    if (saveError) return json({ error: "Prices were retrieved from Hostinger but could not be saved: " + saveError.message }, 500);
+    await audit("domain.hostinger_prices_refreshed", "platform_setting", cacheKey, { item_count: unique.length, usd_ngn_rate: fxRate, markup_ngn: 5000, markup_usd: 3 });
+    return json({ ...snapshot, last_updated: new Date().toISOString(), cached: false });
+  }
+
+  if (action === "admin-get-domain-sales-settings") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const { data, error } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
+    if (error) return json({ error: "Could not load domain sales controls." }, 500);
+    const value = data?.value || { external_enabled: false, internal_enabled: false };
+    return json({ ok: true, settings: { external_enabled: value.external_enabled === true, internal_enabled: value.internal_enabled === true } });
+  }
+
+  if (action === "admin-update-domain-sales-settings") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const externalEnabled = input.external_enabled === true;
+    const internalEnabled = input.internal_enabled === true;
+    const value = { external_enabled: externalEnabled, internal_enabled: internalEnabled };
+    const { error } = await privateDb.from("platform_settings").upsert({
+      key: "domain_sales_controls", value, updated_by: userId, updated_at: new Date().toISOString()
+    }, { onConflict: "key" });
+    if (error) return json({ error: "Could not save domain sales controls: " + error.message }, 500);
+    await audit("domain.sales_controls_updated", "platform_setting", "domain_sales_controls", value);
+    return json({ ok: true, settings: value });
+  }
+
+  if (action === "admin-update-domain-pricing-settings") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const rate = Number(input.usd_ngn_rate);
+    if (!Number.isFinite(rate) || rate < 1 || rate > 100000) return json({ error: "Enter a valid USD to NGN exchange rate." }, 400);
+    const value = { usd_ngn_rate: Math.round(rate * 100) / 100, markup_ngn: 5000, markup_usd: 3 };
+    const { error } = await privateDb.from("platform_settings").upsert({
+      key: "domain_pricing_settings", value, updated_by: userId, updated_at: new Date().toISOString()
+    }, { onConflict: "key" });
+    if (error) return json({ error: "Could not save domain pricing settings: " + error.message }, 500);
+    await audit("domain.pricing_settings_updated", "platform_setting", "domain_pricing_settings", value);
+    return json({ ok: true, settings: value });
+  }
+
   if (action === "list-customer-domains") {
     const { data, error } = await privateDb.from("external_domains")
       .select("id,project_id,domain_name,registrar,status,registered_at,expires_at,renewal_mode,dns_records,last_verified_at,cloudflare_domain_status,cloudflare_validation_data,cloudflare_verification_data,created_at")
@@ -1315,8 +1617,11 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const domainId = String(input.domain_id || "");
     if (!domainId) return json({ error: "Domain request ID is required." }, 400);
     const { data: domain, error: domainError } = await privateDb.from("external_domains")
-      .select("id,owner_id,project_id,domain_name,cloudflare_domain_id").eq("id", domainId).eq("owner_id", userId).maybeSingle();
+      .select("id,owner_id,project_id,domain_name,cloudflare_domain_id,subscription_disconnected_at").eq("id", domainId).eq("owner_id", userId).maybeSingle();
     if (domainError || !domain) return json({ error: "Domain request not found or access denied." }, 404);
+    if (domain.subscription_disconnected_at && !isAdmin) {
+      return json({ error: "Only a DEVPAGES administrator can manually reconnect a suspended custom domain. Renew the hosting subscription to restore it automatically." }, 403);
+    }
     if (!domain.project_id) return json({ error: "Link this domain to a website project first." }, 400);
     const { data: project, error: projectError } = await db.from("website_projects")
       .select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id", domain.project_id).eq("owner_id", userId).maybeSingle();
