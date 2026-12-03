@@ -1304,11 +1304,12 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
     let accountId = "";
     const { data: existingAssignment, error: assignmentReadError } = await privateDb.from("devcloud_project_assignments")
-      .select("devcloud_account_id,devcloud_accounts(id,name,account_id,capacity,is_active)")
-      .eq("project_id", projectId).maybeSingle();
+      .select("devcloud_account_id").eq("project_id", projectId).maybeSingle();
     if (assignmentReadError) return json({ error: "Could not read the project's DevCloud assignment: " + assignmentReadError.message }, 500);
-    if (existingAssignment?.devcloud_accounts) {
-      const assigned = existingAssignment.devcloud_accounts as any;
+    if (existingAssignment?.devcloud_account_id) {
+      const { data: assigned, error: assignedError } = await privateDb.from("devcloud_accounts")
+        .select("id,name,account_id,capacity,is_active").eq("id", existingAssignment.devcloud_account_id).maybeSingle();
+      if (assignedError || !assigned) return json({ error: "The project's assigned DevCloud account could not be found." }, 500);
       if (!assigned.is_active) return json({ error: assigned.name + " is paused. Ask an administrator to reactivate it before deploying." }, 409);
       accountId = assigned.account_id;
     } else {
