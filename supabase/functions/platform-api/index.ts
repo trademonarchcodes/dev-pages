@@ -1895,6 +1895,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (["www","api","admin","devpages","devlyon","support","mail","ftp"].includes(slug)) {
       return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is already in use or reserved and cannot be registered through DEVPAGES." });
     }
+    const { data: salesRow } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
+    if (salesRow?.value?.internal_enabled !== true) return json({ available: false, address: slug + ".pages.dev", reason: "DEVPAGES website-address sales are temporarily unavailable." });
     const { data: registeredAccounts, error: accountError } = await privateDb.from("devcloud_accounts").select("account_id,name");
     if (accountError) return json({ error: "Could not load connected DevCloud accounts." }, 500);
     const accountsToCheck = registeredAccounts?.length ? registeredAccounts : [{ account_id: Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "", name: "Default Cloudflare account" }];
@@ -1913,7 +1915,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       }
       return json({ available: false, reason: "This address is already provisioned in a DEVPAGES DevCloud account." });
     }
-    return json({ available: true, address: slug + ".pages.dev", note: "Not present in any registered DevCloud account. Final reservation is confirmed during project creation." });
+    const address = slug + ".pages.dev";
+    const dnsResponses = await Promise.all(["A","CNAME"].map(type => fetch("https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(address) + "&type=" + type, {
+      headers: { Accept: "application/dns-json" }
+    })));
+    if (dnsResponses.some(response => !response.ok)) return json({ error: "Global DNS availability could not be verified. Please try again." }, 502);
+    const dnsPayloads = await Promise.all(dnsResponses.map(response => response.json().catch(() => null)));
+    if (dnsPayloads.some(payload => !payload || ![0,3].includes(Number(payload.Status)))) return json({ error: "Global DNS availability could not be verified. Please try again." }, 502);
+    if (dnsPayloads.some(payload => Number(payload.Status) === 0 && Array.isArray(payload.Answer) && payload.Answer.length > 0)) {
+      return json({ available: false, address, reason: "This .pages.dev address already resolves publicly and is in use outside the connected DEVPAGES accounts." });
+    }
+    return json({ available: true, address, note: "No project was found in connected DevCloud accounts or public DNS. Cloudflare confirms final availability when the project is created." });
   }
 
 
