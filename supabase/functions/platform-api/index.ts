@@ -565,6 +565,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const {data,error}=await privateDb.from("hosting_subscriptions").select("*").eq("id",requestedSubscription).eq("customer_id",userId).maybeSingle();
       if(error||!data||data.project_id!==projectId||data.currency!==plan.currency)return json({error:"Subscription does not match this customer, project and currency."},404);
       if(data.status==="cancelled")return json({error:"Cancelled subscriptions cannot be renewed."},409);
+      if(data.status==="pending" && plan.interval!=="year")return json({error:"The first hosting payment must cover one full year."},409);
       if(!["month","year"].includes(String(plan.interval||"")))return json({error:"Choose a monthly or yearly renewal plan."},400);
       subscription=data;
     }else{
