@@ -563,8 +563,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     let subscription:any=null;
     if(requestedSubscription){
       const {data,error}=await privateDb.from("hosting_subscriptions").select("*").eq("id",requestedSubscription).eq("customer_id",userId).maybeSingle();
-      if(error||!data||data.project_id!==projectId||data.plan_id!==planId||data.currency!==plan.currency)return json({error:"Subscription does not match this customer, project and plan."},404);
+      if(error||!data||data.project_id!==projectId||data.currency!==plan.currency)return json({error:"Subscription does not match this customer, project and currency."},404);
       if(data.status==="cancelled")return json({error:"Cancelled subscriptions cannot be renewed."},409);
+      if(!["month","year"].includes(String(plan.interval||"")))return json({error:"Choose a monthly or yearly renewal plan."},400);
       subscription=data;
     }else{
       const {data:existing}=await privateDb.from("hosting_subscriptions").select("id,status").eq("project_id",projectId).in("status",["pending","active","past_due","grace_period","suspended"]).limit(1).maybeSingle();
