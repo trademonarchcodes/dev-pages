@@ -226,8 +226,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     });
   };
 
-  const cloudflarePagesCall = async (method: "GET" | "POST" | "DELETE", projectSlug: string, hostname: string) => {
-    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+  const cloudflareAccountForProject = async (projectId: string) => {
+    const { data: assignment } = await privateDb.from("devcloud_project_assignments").select("devcloud_account_id").eq("project_id", projectId).maybeSingle();
+    if (assignment?.devcloud_account_id) {
+      const { data: account } = await privateDb.from("devcloud_accounts").select("account_id").eq("id", assignment.devcloud_account_id).maybeSingle();
+      if (account?.account_id) return account.account_id;
+    }
+    return Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+  };
+
+  const cloudflarePagesCall = async (method: "GET" | "POST" | "DELETE", projectSlug: string, hostname: string, projectId: string) => {
+    const accountId = await cloudflareAccountForProject(projectId);
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
     if (!accountId || !apiToken) throw new Error("Cloudflare Pages domain management is not configured.");
     const base = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) +
@@ -265,7 +274,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const hostname = String(domain.domain_name || "").toLowerCase();
       if (!hostname) continue;
       try {
-        const cfDomain = await cloudflarePagesCall("POST", project.slug, hostname);
+        const cfDomain = await cloudflarePagesCall("POST", project.slug, hostname, projectId);
         const cfStatus = String(cfDomain.status || cfDomain.validation_data?.status || "pending");
         const { error: saveError } = await privateDb.from("external_domains").update({
           cloudflare_domain_id: cfDomain.id || null,
@@ -308,7 +317,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     for (const domain of domains || []) {
       const hostname = String(domain.domain_name || "").toLowerCase();
       if (!hostname) continue;
-      await cloudflarePagesCall("DELETE", project.slug, hostname);
+      await cloudflarePagesCall("DELETE", project.slug, hostname, projectId);
       const { error: saveError } = await privateDb.from("external_domains").update({
         subscription_disconnected_at: new Date().toISOString(),
         subscription_previous_status: domain.status,
@@ -1584,24 +1593,29 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
       return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is reserved by DEVPAGES and cannot be registered." });
     }
-    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!accountId || !apiToken) return json({ error: "Address availability check requires Cloudflare configuration." }, 503);
-    const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + slug, {
-      headers: { Authorization: "Bearer " + apiToken }
-    });
-    const cloudflarePayload = await response.json().catch(() => ({}));
-    if (response.status === 404) return json({ available: true, address: slug + ".pages.dev", note: "Not present in the connected Cloudflare account. Final reservation is confirmed during project creation." });
-    if (!response.ok || cloudflarePayload?.success === false) {
-      const providerErrors = Array.isArray(cloudflarePayload?.errors)
-        ? cloudflarePayload.errors.map((item: any) => String(item.message || item.code || "")).filter(Boolean).join("; ")
-        : "";
-      if (response.status === 401 || response.status === 403) {
-        return json({ error: "Cloudflare rejected the API token (HTTP " + response.status + "). Check that the connected token has Cloudflare Pages Read permission for this account." }, 502);
-      }
-      return json({ error: "Cloudflare availability check failed (HTTP " + response.status + ")" + (providerErrors ? ": " + providerErrors : ".") }, 502);
+    if (!apiToken) return json({ error: "Address availability check requires Cloudflare configuration." }, 503);
+    const { data: registeredAccounts, error: accountError } = await privateDb.from("devcloud_accounts").select("account_id,name");
+    if (accountError) return json({ error: "Could not load connected DevCloud accounts." }, 500);
+    const accountIds = (registeredAccounts || []).map((account: any) => account.account_id);
+    if (!accountIds.length) {
+      const legacy = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+      if (legacy) accountIds.push(legacy);
     }
-    return json({ available: false, reason: "This address is already provisioned in the connected Cloudflare account." });
+    if (!accountIds.length) return json({ error: "No Cloudflare account is configured." }, 503);
+    for (const accountId of accountIds) {
+      const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + slug, {
+        headers: { Authorization: "Bearer " + apiToken }
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (response.status === 404) continue;
+      if (!response.ok || payload?.success === false) {
+        const details = Array.isArray(payload?.errors) ? payload.errors.map((item: any) => String(item.message || item.code || "")).filter(Boolean).join("; ") : "";
+        return json({ error: "Cloudflare could not verify availability across all DevCloud accounts (HTTP " + response.status + ")." + (details ? " " + details : "") }, 502);
+      }
+      return json({ available: false, reason: "This address is already provisioned in a DEVPAGES DevCloud account." });
+    }
+    return json({ available: true, address: slug + ".pages.dev", note: "Not present in any registered DevCloud account. Final reservation is confirmed during project creation." });
   }
 
 
@@ -1760,7 +1774,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const { data: project, error: projectError } = await db.from("website_projects")
       .select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id", domain.project_id).eq("owner_id", userId).maybeSingle();
     if (projectError || !project || !project.cloudflare_project_id) return json({ error: "Deploy the selected website before attaching a custom domain." }, 409);
-    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const accountId = await cloudflareAccountForProject(project.id);
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
     if (!accountId || !apiToken) return json({ error: "Cloudflare Pages domain integration is not configured." }, 503);
     const base = "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/domains";
@@ -1885,7 +1899,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       return json({ ok: true, status: record.status, pages_url: project.pages_url });
     }
     if (!record.provider_deployment_id) return json({ error: "Cloudflare has not returned a deployment reference yet" }, 409);
-    const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    const accountId = await cloudflareAccountForProject(record.project_id);
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
     if (!accountId || !apiToken) return json({ error: "Cloudflare deployment is not configured" }, 503);
     const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/deployments/" + record.provider_deployment_id, {
