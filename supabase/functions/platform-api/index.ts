@@ -1335,13 +1335,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       for (const account of accounts) {
         const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload?.success === false) continue;
+        if (!response.ok || payload?.success === false) {
+          const detail = (payload?.errors || []).map((e: any) => e.message).join("; ");
+          return json({ error: "Could not verify " + account.name + ". Check the shared Cloudflare API token's Pages Read access before allocating a project." + (detail ? " " + detail : "") }, 502);
+        }
         const projects = [...(payload.result || [])];
         const totalPages = Number(payload.result_info?.total_pages || 1);
         for (let page = 2; page <= totalPages; page++) {
           const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
           const nextPayload = await next.json().catch(() => ({}));
-          if (next.ok && nextPayload?.success !== false) projects.push(...(nextPayload.result || []));
+          if (!next.ok || nextPayload?.success === false) return json({ error: "Could not read the complete project list for " + account.name + ". Check Cloudflare Pages Read access." }, 502);
+          projects.push(...(nextPayload.result || []));
         }
         const existing = projects.find((p: any) => p.name === project.slug);
         if (existing) { selected = { ...account, existing }; break; }
