@@ -11,6 +11,7 @@ const json = (body: unknown, status = 200, cache = "public, max-age=0, s-maxage=
 export async function onRequest(context: { request: Request; env: Env }): Promise<Response> {
   if (context.request.method !== "GET") return json({ error: "Method not allowed" }, 405, "no-store");
   const { env } = context;
+  const forceRefresh = new URL(context.request.url).searchParams.get("refresh") === "1";
   const token = env.HOSTINGER_API_TOKEN || "";
   if (!token) return json({ error: "Domain pricing is temporarily unavailable." }, 503, "no-store");
 
@@ -80,7 +81,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     const unique = Array.from(new Map(items.map(item => [item.tld, item])).values())
       .sort((a, b) => a.tld.localeCompare(b.tld));
     if (!unique.length) return json({ error: "No domain prices were returned." }, 502, "no-store");
-    return json({ items: unique, usd_ngn_rate: fxRate, last_updated: new Date().toISOString() });
+    return json({ items: unique, usd_ngn_rate: fxRate, last_updated: new Date().toISOString() }, 200, forceRefresh ? "no-store" : undefined);
   } catch {
     return json({ error: "Could not load current domain prices. Please try again." }, 502, "no-store");
   }
