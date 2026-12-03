@@ -39,9 +39,6 @@ await loadProjects(signedIn);EP("");UF([]);Q(false);return say("Website files up
 }
 if(!n.trim()||!slug.trim())return say("Enter a project name and address.");
 if(!supabase||!signedIn)return say("Sign in to create a project.");
-if(method==="ZIP upload"&&!zipFile)return say("Choose a ZIP archive first.");
-if(method==="ZIP upload"&&(zipFile!.size>52428800||!zipFile!.name.toLowerCase().endsWith(".zip")))return say("Choose a valid ZIP file no larger than 50 MB.");
-if(method==="GitHub repository"&&(!githubRepo||!githubAccount))return say("Connect GitHub and choose a repository first.");
 const clean=slug.toLowerCase().trim();
 if(!/^[a-z0-9][a-z0-9-]{1,55}$/.test(clean))return say("Use 2–56 lowercase letters, numbers or hyphens for the .pages.dev address.");
 let project:any=null;
@@ -63,6 +60,9 @@ if(!subscriptionStatus?.active){
 SETDRAFTPROJECTID(project.id);BPROJ(project.id);await loadProjects(signedIn);await loadHostingPlans();Q(false);T("Billing & Payments");
 return say("Your .pages.dev address is saved. Pay the first year of hosting before uploading or publishing your website.");
 }
+if(method==="ZIP upload"&&!zipFile)return say("Choose a ZIP archive first.");
+if(method==="ZIP upload"&&(zipFile!.size>52428800||!zipFile!.name.toLowerCase().endsWith(".zip")))return say("Choose a valid ZIP file no larger than 50 MB.");
+if(method==="GitHub repository"&&(!githubRepo||!githubAccount))return say("Connect GitHub and choose a repository first.");
 let uploadId="";
 if(method==="ZIP upload"){
 const path=signedIn.id+"/"+project.id+"/"+Date.now()+"-"+zipFile!.name;
