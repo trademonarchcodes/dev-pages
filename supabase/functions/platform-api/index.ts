@@ -1474,8 +1474,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + slug, {
       headers: { Authorization: "Bearer " + apiToken }
     });
+    const cloudflarePayload = await response.json().catch(() => ({}));
     if (response.status === 404) return json({ available: true, address: slug + ".pages.dev", note: "Not present in the connected Cloudflare account. Final reservation is confirmed during project creation." });
-    if (!response.ok) return json({ error: "Cloudflare could not verify this address right now." }, 502);
+    if (!response.ok || cloudflarePayload?.success === false) {
+      const providerErrors = Array.isArray(cloudflarePayload?.errors)
+        ? cloudflarePayload.errors.map((item: any) => String(item.message || item.code || "")).filter(Boolean).join("; ")
+        : "";
+      if (response.status === 401 || response.status === 403) {
+        return json({ error: "Cloudflare rejected the API token (HTTP " + response.status + "). Check that the connected token has Cloudflare Pages Read permission for this account." }, 502);
+      }
+      return json({ error: "Cloudflare availability check failed (HTTP " + response.status + ")" + (providerErrors ? ": " + providerErrors : ".") }, 502);
+    }
     return json({ available: false, reason: "This address is already provisioned in the connected Cloudflare account." });
   }
 
