@@ -1952,7 +1952,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
       return json({ error: "Choose a valid available domain and currency." }, 400);
     }
-    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    const { data: salesRow } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
+    if (salesRow?.value?.external_enabled !== true) return json({ error: "External domain sales are temporarily unavailable. Please try again later." }, 403);
     const tld = domain.slice(domain.lastIndexOf(".") + 1);
     const { data: catalogRow } = await privateDb.from("platform_settings").select("value").eq("key", "hostinger_domain_catalog").maybeSingle();
     const catalogItems = catalogRow?.value?.items || [];
@@ -1988,7 +1989,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "list-customer-domain-orders") {
     const { data, error } = await privateDb.from("domain_orders")
-      .select("id,domain_id,order_type,domain_name,currency,customer_total_minor,status,due_at,created_at,price_snapshot")
+      .select("id,domain_id,order_id,order_type,domain_name,currency,customer_total_minor,status,due_at,created_at,price_snapshot")
       .eq("customer_id", userId).order("created_at", { ascending: false }).limit(50);
     if (error) return json({ error: "Could not load your saved domain orders." }, 500);
     return json({ orders: (data || []).map((row: any) => ({ ...row, price_snapshot: { tld: row.price_snapshot?.tld, period: row.price_snapshot?.period, period_unit: row.price_snapshot?.period_unit, saved_for_later: row.price_snapshot?.saved_for_later === true } })) });
@@ -2003,6 +2004,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       return json({ error: "This saved domain order is unavailable or already being paid." }, 404);
     }
     if (!enabledCurrencies.includes(domainOrder.currency)) return json({ error: "Paystack has not been enabled for " + domainOrder.currency + ". Choose an enabled currency or configure the account first." }, 409);
+    const { data: salesRow } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
+    if (salesRow?.value?.external_enabled !== true) return json({ error: "External domain sales are temporarily unavailable. Please try again later." }, 403);
+    const availabilityBase = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "");
+    const availabilityResponse = await fetch(availabilityBase + "/api/domain-availability", {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ query: domainOrder.domain_name })
+    });
+    const availabilityPayload = await availabilityResponse.json().catch(() => ({}));
+    const availableItems = Array.isArray(availabilityPayload?.results) ? availabilityPayload.results : [];
+    const stillAvailable = availableItems.some((item: any) => String(item?.domain || "").toLowerCase() === domainOrder.domain_name && item?.is_available === true);
+    if (!availabilityResponse.ok || !stillAvailable) return json({ error: "Hostinger no longer confirms this domain as available. No payment has been started. Search again." }, 409);
     const orderNumber = "DVP-DOM-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomUUID().slice(0, 8).toUpperCase();
     const { data: order, error: orderError } = await privateDb.from("orders").insert({
       customer_id: userId, order_number: orderNumber, currency: domainOrder.currency,
