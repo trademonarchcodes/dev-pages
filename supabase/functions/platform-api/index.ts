@@ -167,15 +167,24 @@ const decryptGithubToken = async (value: string) => {
 
 const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-  const userId = ctx.userClaims?.sub;
-  const email = String(ctx.userClaims?.email || "").toLowerCase();
+  const db = ctx.supabaseAdmin;
+  let userClaims = ctx.userClaims;
+  const authorization = req.headers.get("Authorization") || "";
+  const bearerToken = authorization.match(/^Bearer\\s+(.+)$/i)?.[1];
+  if (!userClaims?.sub && bearerToken) {
+    const { data: authenticated, error: authenticationError } = await db.auth.getUser(bearerToken);
+    if (!authenticationError && authenticated?.user) {
+      userClaims = { ...(userClaims || {}), sub: authenticated.user.id, email: authenticated.user.email, user_metadata: authenticated.user.user_metadata };
+    }
+  }
+  const userId = userClaims?.sub;
+  const email = String(userClaims?.email || "").toLowerCase();
   const isTestAccount = email === "trademonarchofficial@gmail.com";
-  if (!userId) return json({ error: "Authentication required" }, 401);
+  if (!userId) return json({ error: "Authentication required. Please sign in again and retry." }, 401);
 
   let input: Record<string, unknown>;
   try { input = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
   const action = String(input.action || "").slice(0, 100);
-  const db = ctx.supabaseAdmin;
   const privateDb = db.schema("private");
 
   // Database-backed, atomic rate limits apply across Edge Function instances.
@@ -759,7 +768,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (authError || !authRecord?.user?.email_confirmed_at) return json({ error: "Verify your email address before redeeming an invitation code." }, 403);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
     const codeHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2,"0")).join("");
-    const displayName = String(ctx.userClaims?.user_metadata?.full_name || authRecord.user.user_metadata?.full_name || "");
+    const displayName = String(userClaims?.user_metadata?.full_name || authRecord.user.user_metadata?.full_name || "");
     const { data: redeemed, error } = await privateDb.rpc("redeem_developer_partner_invite_code", { p_code_hash: codeHash, p_user_id: userId, p_email: email, p_display_name: displayName });
     if (error || !redeemed?.ok) return json({ error: error?.message || "Invitation code could not be redeemed." }, 400);
     await audit("developer.partner_invite_code_redeemed", "developer_partner_invite_code", redeemed.invite_code_id, { application_id: redeemed.application_id });
@@ -940,7 +949,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "create-partner-lead") {
     if (!isDeveloper) return json({error:"Developer Partner access required"},403);
-    const {error:profileError}=await privateDb.from("partner_profiles").upsert({id:userId,display_name:String(ctx.userClaims?.user_metadata?.full_name||"Developer Partner").slice(0,120),contact_email:email||null},{onConflict:"id"});
+    const {error:profileError}=await privateDb.from("partner_profiles").upsert({id:userId,display_name:String(userClaims?.user_metadata?.full_name||"Developer Partner").slice(0,120),contact_email:email||null},{onConflict:"id"});
     if(profileError)return json({error:"Could not initialize Developer Partner profile."},500);
     const business=String(input.business_name||"").trim();
     if(!business)return json({error:"Business name is required"},400);
