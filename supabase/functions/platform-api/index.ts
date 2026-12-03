@@ -192,12 +192,12 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   // repeated expensive operations. No client IP or personal data is stored.
   const rateAction = action.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "unknown";
   const rateChecks = await Promise.all([
-    privateDb.rpc("consume_api_rate_limit", {
+    db.rpc("consume_api_rate_limit", {
       p_bucket_key: "user:" + userId + ":global",
       p_limit: 180,
       p_window_seconds: 60
     }),
-    privateDb.rpc("consume_api_rate_limit", {
+    db.rpc("consume_api_rate_limit", {
       p_bucket_key: "user:" + userId + ":action:" + rateAction,
       p_limit: 40,
       p_window_seconds: 60
