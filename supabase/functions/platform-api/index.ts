@@ -1465,8 +1465,11 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "check-pages-address") {
     const slug = String(input.slug || "").trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
-      return json({ available: false, reason: "Use a valid, non-reserved address with 2–56 lowercase letters, numbers or hyphens." }, 400);
+    if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug)) {
+      return json({ available: false, address: slug ? slug + ".pages.dev" : null, reason: "Use 2–56 lowercase letters, numbers or hyphens for a .pages.dev address." });
+    }
+    if (["www","api","admin","devpages","support","mail","ftp"].includes(slug)) {
+      return json({ available: false, address: slug + ".pages.dev", reason: "This .pages.dev address is reserved by DEVPAGES and cannot be registered." });
     }
     const accountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
     const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
