@@ -436,6 +436,78 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return { status: "registered", registrar_ready: true, domain: domainRow, message: "Domain registered and confirmed by Hostinger." };
   };
 
+  if (action === "admin-domain-readiness") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    const [paid, pending] = await Promise.all([
+      privateDb.from("domain_orders").select("id", { count: "exact", head: true }).eq("status", "paid").eq("is_test", false),
+      privateDb.from("domain_orders").select("id", { count: "exact", head: true }).eq("status", "registration_pending").eq("is_test", false)
+    ]);
+    if (paid.error || pending.error) return json({ error: "Could not check domain registration readiness." }, 500);
+    return json({ ok: true, hostinger_api_configured: Boolean(token), paid_waiting_for_registration: paid.count || 0,
+      registrations_awaiting_confirmation: pending.count || 0,
+      message: token ? "Hostinger API connection is configured. A valid default payment method must also be available in Hostinger." :
+        "Hostinger API token is not configured in the DEVPAGES server yet. Customer payments can be recorded safely, but registrar purchases will wait." });
+  }
+
+  if (action === "admin-list-domain-orders") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const { data, error } = await privateDb.from("domain_orders")
+      .select("id,customer_id,domain_id,order_type,domain_name,currency,registrar_cost_minor,markup_minor,customer_total_minor,status,is_test,registrar_reference,due_at,created_at,admin_notes")
+      .order("created_at", { ascending: false }).limit(100);
+    if (error) return json({ error: "Could not load domain payment orders." }, 500);
+    return json({ orders: data || [] });
+  }
+
+  if (action === "admin-retry-domain-registration") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const id = String(input.domain_order_id || "");
+    const { data: domainOrder, error } = await privateDb.from("domain_orders").select("*").eq("id", id).maybeSingle();
+    if (error || !domainOrder || domainOrder.is_test || domainOrder.status !== "paid" || domainOrder.order_type !== "registration") {
+      return json({ error: "Only paid live registration orders awaiting Hostinger setup can be retried." }, 409);
+    }
+    const result = await hostingerDomainRegistration(domainOrder);
+    await audit("domain.admin_registration_retry", "domain_order", id, { status: result.status });
+    return json({ ok: true, result });
+  }
+
+  if (action === "admin-sync-domain-registration") {
+    if (!isAdmin) return json({ error: "Administrator access required." }, 403);
+    const id = String(input.domain_order_id || "");
+    const { data: domainOrder, error } = await privateDb.from("domain_orders").select("*").eq("id", id).maybeSingle();
+    if (error || !domainOrder || domainOrder.is_test || domainOrder.status !== "registration_pending") {
+      return json({ error: "This order is not awaiting Hostinger registration confirmation." }, 409);
+    }
+    const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    if (!token) return json({ error: "Configure the Hostinger API token before checking registration status." }, 503);
+    const response = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio", {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+    });
+    const payload = await response.json().catch(() => ({}));
+    const portfolio = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.result) ? payload.result : [];
+    if (!response.ok) return json({ error: "Could not refresh the Hostinger domain portfolio." }, 502);
+    const confirmed = portfolio.find((item: any) => String(item?.domain || item?.name || "").toLowerCase() === domainOrder.domain_name);
+    if (!confirmed) return json({ ok: true, still_pending: true, message: "Hostinger has not confirmed registration yet. No duplicate purchase was submitted." });
+    const now = new Date();
+    const due = new Date(now);
+    due.setUTCFullYear(due.getUTCFullYear() + Math.max(1, Number(domainOrder.price_snapshot?.period || 1)));
+    const { data: domainRow, error: domainError } = await privateDb.from("external_domains").upsert({
+      owner_id: domainOrder.customer_id, domain_name: domainOrder.domain_name, registrar: "hostinger",
+      registrar_reference: String(confirmed?.id || confirmed?.reference || domainOrder.registrar_reference || ""),
+      status: "active", registered_at: now.toISOString(), expires_at: due.toISOString(), renewal_mode: "manual",
+      purchase_currency: domainOrder.currency, registrar_cost_minor: domainOrder.registrar_cost_minor,
+      customer_price_minor: domainOrder.customer_total_minor, platform_margin_minor: domainOrder.markup_minor, dns_records: []
+    }, { onConflict: "domain_name" }).select("id,domain_name,status,expires_at").single();
+    if (domainError || !domainRow) return json({ error: "Hostinger confirmed the domain, but DEVPAGES could not save its registration record. Reconciliation is required." }, 500);
+    await privateDb.from("domain_orders").update({
+      domain_id: domainRow.id, status: "registered", registrar_completed_at: now.toISOString(),
+      due_at: due.toISOString(), completed_at: now.toISOString(), admin_notes: "Registration confirmed from Hostinger portfolio.",
+      updated_at: now.toISOString()
+    }).eq("id", id);
+    await audit("domain.registration_confirmed", "domain_order", id, { domain_name: domainOrder.domain_name });
+    return json({ ok: true, registered: true, domain: domainRow });
+  }
+
   if (action === "list-hosting-plans") {
     const { data, error } = await privateDb.from("hosting_plans").select("id,code,name,interval,currency,amount_minor,limits").eq("active",true).order("amount_minor");
     if (error) return json({ error: "Could not load hosting plans." }, 500);
