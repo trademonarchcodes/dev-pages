@@ -110,3 +110,30 @@ footer{max-width:none;padding:28px max(calc((100% - 1200px)/2),28px);min-height:
 }
 .dashboard .side-brand .brand img{width:58px;height:58px}
 .dashboard.sidebar-collapsed .side-brand .brand img{width:46px;height:46px}
+
+
+/* Domain pricing currency switch and complete features-page cards */
+.domain-currency-switch{display:inline-flex;gap:6px;padding:5px;margin:10px 0 16px;background:#081321;border:1px solid #294665;border-radius:9px;width:max-content;max-width:100%}
+.domain-currency-switch button{border:1px solid transparent;background:transparent;color:#9db2ca;padding:10px 15px;border-radius:6px;font-size:12px;font-weight:700}
+.domain-currency-switch button.active{background:#123b67;border-color:#347fc0;color:#fff}
+.domain-price-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))!important}
+.domain-price-grid .domain-row{margin:0;min-width:0}
+.domain-price-grid .domain-row strong{font-size:20px;color:#f3f8ff;overflow-wrap:anywhere}
+.features-page{padding-top:85px}
+.features-page>p{max-width:650px}
+.feature-page-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:18px!important}
+.feature-page-grid .feature-card{min-width:0;overflow:hidden;transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease}
+.feature-page-grid .feature-card:hover{transform:translateY(-6px);border-color:#318fe0;box-shadow:0 18px 48px #0007,0 0 28px #1685ff1a}
+.feature-art{height:150px;margin:-4px -4px 20px;padding:14px;display:grid;place-items:center;overflow:hidden;border:1px solid #ffffff12;border-radius:8px;background:radial-gradient(circle at 50% 0%,#1b6eb044,transparent 70%),#081321}
+.art-window{width:100%;max-width:260px;min-height:112px;padding:13px;border:1px solid #2e5278;border-radius:8px;background:linear-gradient(145deg,#12243a,#091321);display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:7px;box-shadow:0 12px 28px #0007}
+.art-window>svg{width:25px;height:25px;color:#62bdff}
+.art-window>b{font:11px 'DM Mono';color:#e5f3ff;overflow-wrap:anywhere}
+.art-window>small{font:9px 'DM Mono';color:#65c3ff;letter-spacing:.08em}
+.art-dots{display:flex;gap:4px;margin-bottom:2px}
+.art-dots i{width:5px;height:5px;border-radius:50%;background:#5aaeff}
+.feature-icon{color:#66c5ff;width:20px;height:20px}
+.feature-page-grid .feature-card h3{margin:12px 0 7px}
+.feature-page-grid .feature-card p{margin-bottom:2px}
+.inner-band{margin-top:65px;border-radius:14px}
+@media(max-width:900px){.feature-page-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:650px){.domain-currency-switch{display:flex;width:100%}.domain-currency-switch button{flex:1;padding:11px 8px}.domain-price-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.features-page{padding-top:55px}.feature-page-grid{grid-template-columns:1fr!important}.feature-art{height:145px}.domain-price-grid .domain-row{padding:12px}.domain-price-grid .domain-row strong{font-size:17px}}
