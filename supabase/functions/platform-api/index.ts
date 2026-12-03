@@ -226,18 +226,34 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     });
   };
 
-  const cloudflareAccountForProject = async (projectId: string) => {
-    const { data: assignment } = await privateDb.from("devcloud_project_assignments").select("devcloud_account_id").eq("project_id", projectId).maybeSingle();
-    if (assignment?.devcloud_account_id) {
-      const { data: account } = await privateDb.from("devcloud_accounts").select("account_id").eq("id", assignment.devcloud_account_id).maybeSingle();
-      if (account?.account_id) return account.account_id;
+  const cloudflareCredentialsForAccount = async (accountId: string) => {
+    const { data: account } = await privateDb.from("devcloud_accounts")
+      .select("id,api_token_secret_id").eq("account_id", accountId).maybeSingle();
+    let apiToken = "";
+    if (account?.api_token_secret_id) {
+      const { data } = await privateDb.rpc("get_devcloud_api_token", { p_account_uuid: account.id });
+      if (typeof data === "string") apiToken = data;
     }
-    return Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    if (!apiToken && accountId === (Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "")) {
+      apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    }
+    return { accountId, apiToken };
+  };
+
+  const cloudflareCredentialsForProject = async (projectId: string) => {
+    const { data: assignment } = await privateDb.from("devcloud_project_assignments")
+      .select("devcloud_account_id").eq("project_id", projectId).maybeSingle();
+    if (assignment?.devcloud_account_id) {
+      const { data: account } = await privateDb.from("devcloud_accounts")
+        .select("account_id").eq("id", assignment.devcloud_account_id).maybeSingle();
+      if (account?.account_id) return await cloudflareCredentialsForAccount(account.account_id);
+    }
+    const legacyAccountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+    return await cloudflareCredentialsForAccount(legacyAccountId);
   };
 
   const cloudflarePagesCall = async (method: "GET" | "POST" | "DELETE", projectSlug: string, hostname: string, projectId: string) => {
-    const accountId = await cloudflareAccountForProject(projectId);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    const { accountId, apiToken } = await cloudflareCredentialsForProject(projectId);
     if (!accountId || !apiToken) throw new Error("Cloudflare Pages domain management is not configured.");
     const base = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(accountId) +
       "/pages/projects/" + encodeURIComponent(projectSlug) + "/domains";
@@ -659,37 +675,43 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
 
   if (action === "admin-list-devclouds") {
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
-    if (!apiToken) return json({ error: "Cloudflare API token is not configured." }, 503);
     const { data: accounts, error } = await privateDb.from("devcloud_accounts")
-      .select("id,name,account_id,capacity,is_active,created_at,updated_at").order("created_at", { ascending: true });
+      .select("id,name,account_id,capacity,is_active,created_at,updated_at,api_token_secret_id").order("created_at", { ascending: true });
     if (error) return json({ error: "Could not load DevCloud accounts: " + error.message }, 500);
     const results = await Promise.all((accounts || []).map(async (account: any) => {
       try {
+        const credentials = await cloudflareCredentialsForAccount(account.account_id);
+        if (!credentials.apiToken) throw new Error("No API token is stored for this account. Add its Cloudflare API token.");
         const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=1&per_page=10", {
-          headers: { Authorization: "Bearer " + apiToken }
+          headers: { Authorization: "Bearer " + credentials.apiToken }
         });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload?.success === false) return { ...account, connected: false, project_count: null, remaining: null,
-          connection_error: (payload?.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed" };
+        if (!response.ok || payload?.success === false) throw new Error((payload?.errors || []).map((e: any) => e.message).join("; ") || "Cloudflare API request failed");
         const projects = [...(payload.result || [])];
         const pages = Number(payload.result_info?.total_pages || 1);
         for (let page = 2; page <= pages; page++) {
-          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+          const next = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account.account_id + "/pages/projects?page=" + page + "&per_page=10", {
+            headers: { Authorization: "Bearer " + credentials.apiToken }
+          });
           const nextPayload = await next.json().catch(() => ({}));
           if (!next.ok || nextPayload?.success === false) throw new Error("Could not read all Pages projects");
           projects.push(...(nextPayload.result || []));
         }
-        const { data: assignments } = await privateDb.from("devcloud_project_assignments").select("project_id,cloudflare_project_id").eq("devcloud_account_id", account.id);
+        const { data: assignments } = await privateDb.from("devcloud_project_assignments")
+          .select("project_id,cloudflare_project_id").eq("devcloud_account_id", account.id);
         const assignedIds = (assignments || []).map((item: any) => item.project_id);
         const { data: platformProjects } = assignedIds.length
           ? await db.from("website_projects").select("id,name,slug,pages_url,status").in("id", assignedIds)
           : { data: [] };
-        return { ...account, connected: true, project_count: projects.length, remaining: Math.max(0, account.capacity - projects.length),
+        return { id: account.id, name: account.name, account_id: account.account_id, capacity: account.capacity,
+          is_active: account.is_active, connected: true, project_count: projects.length,
+          remaining: Math.max(0, account.capacity - projects.length),
           projects: projects.map((p: any) => ({ name: p.name, subdomain: p.subdomain, created_on: p.created_on })),
-          devpages_projects: platformProjects || [] };
+          devpages_projects: platformProjects || [], has_api_token: Boolean(account.api_token_secret_id || account.account_id === (Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "")) };
       } catch (error) {
-        return { ...account, connected: false, project_count: null, remaining: null, connection_error: error instanceof Error ? error.message : "Cloudflare connection failed" };
+        return { id: account.id, name: account.name, account_id: account.account_id, capacity: account.capacity,
+          is_active: account.is_active, connected: false, project_count: null, remaining: null,
+          has_api_token: Boolean(account.api_token_secret_id), connection_error: error instanceof Error ? error.message : "Cloudflare connection failed" };
       }
     }));
     return json({ accounts: results });
@@ -700,20 +722,22 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const name = String(input.name || "").trim();
     const accountId = String(input.account_id || "").trim().toLowerCase();
     const capacity = Number(input.capacity || 100);
-    const apiToken = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+    const apiToken = String(input.api_token || "").trim();
     if (!name || name.length > 80 || !/^[a-f0-9]{32}$/.test(accountId) || !Number.isInteger(capacity) || capacity < 1 || capacity > 10000)
       return json({ error: "Enter a valid DevCloud name, 32-character Cloudflare account ID and project capacity." }, 400);
-    if (!apiToken) return json({ error: "Cloudflare API token is not configured." }, 503);
+    if (apiToken.length < 20 || apiToken.length > 4096) return json({ error: "Enter the Cloudflare API token for this account." }, 400);
     const check = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
     const payload = await check.json().catch(() => ({}));
     if (!check.ok || payload?.success === false) {
       const detail = (payload?.errors || []).map((e: any) => e.message).join("; ");
-      return json({ error: "Cloudflare could not verify this account. Confirm the account ID and ensure the connected API token has Pages Read access." + (detail ? " " + detail : "") }, 400);
+      return json({ error: "Cloudflare could not verify this account. The token needs Pages Read and Edit access for this account." + (detail ? " " + detail : "") }, 400);
     }
     const { data, error } = await privateDb.from("devcloud_accounts").upsert({ name, account_id: accountId, capacity, is_active: true, updated_at: new Date().toISOString() }, { onConflict: "account_id" })
       .select("id,name,account_id,capacity,is_active").single();
     if (error) return json({ error: "Could not save DevCloud account: " + error.message }, 500);
-    await audit("devcloud.account_registered", "devcloud_account", data.id, { name, account_id: accountId, capacity });
+    const { data: secretId, error: secretError } = await privateDb.rpc("store_devcloud_api_token", { p_account_id: accountId, p_token: apiToken });
+    if (secretError || !secretId) return json({ error: "Account was registered, but its API token could not be stored securely. Retry by adding the account token again. " + (secretError?.message || "") }, 500);
+    await audit("devcloud.account_registered", "devcloud_account", data.id, { name, account_id: accountId, capacity, token_stored: true });
     return json({ ok: true, account: data });
   }
 
@@ -721,8 +745,19 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!isAdmin) return json({ error: "Administrator access required" }, 403);
     const id = String(input.id || ""), name = String(input.name || "").trim(), capacity = Number(input.capacity);
     const isActive = input.is_active === true;
+    const apiToken = String(input.api_token || "").trim();
     if (!id || !name || name.length > 80 || !Number.isInteger(capacity) || capacity < 1 || capacity > 10000)
       return json({ error: "Enter a valid name and project capacity." }, 400);
+    const { data: current } = await privateDb.from("devcloud_accounts").select("id,account_id").eq("id", id).maybeSingle();
+    if (!current) return json({ error: "DevCloud account not found." }, 404);
+    if (apiToken) {
+      if (apiToken.length < 20 || apiToken.length > 4096) return json({ error: "The Cloudflare API token is invalid." }, 400);
+      const check = await fetch("https://api.cloudflare.com/client/v4/accounts/" + current.account_id + "/pages/projects?page=1&per_page=10", { headers: { Authorization: "Bearer " + apiToken } });
+      const payload = await check.json().catch(() => ({}));
+      if (!check.ok || payload?.success === false) return json({ error: "Cloudflare rejected this token. Confirm Pages Read and Edit access for this account." }, 400);
+      const { error: secretError } = await privateDb.rpc("store_devcloud_api_token", { p_account_id: current.account_id, p_token: apiToken });
+      if (secretError) return json({ error: "Could not securely save the replacement token: " + secretError.message }, 500);
+    }
     const { data, error } = await privateDb.from("devcloud_accounts").update({ name, capacity, is_active: isActive, updated_at: new Date().toISOString() })
       .eq("id", id).select("id,name,account_id,capacity,is_active").maybeSingle();
     if (error || !data) return json({ error: error?.message || "DevCloud account not found." }, 400);
