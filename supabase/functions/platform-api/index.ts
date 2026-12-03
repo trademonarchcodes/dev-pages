@@ -439,15 +439,31 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "admin-domain-readiness") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
     const token = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    let paymentMethodCount = 0;
+    let defaultPaymentMethodAvailable = false;
+    let paymentMethodsChecked = false;
+    if (token) {
+      const methodsResponse = await fetch("https://developers.hostinger.com/api/billing/v1/payment-methods", {
+        headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+      });
+      const methodsPayload = await methodsResponse.json().catch(() => ({}));
+      const methods = Array.isArray(methodsPayload) ? methodsPayload : Array.isArray(methodsPayload?.data) ? methodsPayload.data : [];
+      paymentMethodsChecked = methodsResponse.ok;
+      paymentMethodCount = methods.length;
+      defaultPaymentMethodAvailable = methods.some((method: any) => method?.is_default === true && method?.is_expired !== true && method?.is_suspended !== true);
+    }
     const [paid, pending] = await Promise.all([
       privateDb.from("domain_orders").select("id", { count: "exact", head: true }).eq("status", "paid").eq("is_test", false),
       privateDb.from("domain_orders").select("id", { count: "exact", head: true }).eq("status", "registration_pending").eq("is_test", false)
     ]);
     if (paid.error || pending.error) return json({ error: "Could not check domain registration readiness." }, 500);
-    return json({ ok: true, hostinger_api_configured: Boolean(token), paid_waiting_for_registration: paid.count || 0,
-      registrations_awaiting_confirmation: pending.count || 0,
-      message: token ? "Hostinger API connection is configured. A valid default payment method must also be available in Hostinger." :
-        "Hostinger API token is not configured in the DEVPAGES server yet. Customer payments can be recorded safely, but registrar purchases will wait." });
+    return json({ ok: true, hostinger_api_configured: Boolean(token), payment_methods_checked: paymentMethodsChecked,
+      payment_method_count: paymentMethodCount, default_payment_method_available: defaultPaymentMethodAvailable,
+      paid_waiting_for_registration: paid.count || 0, registrations_awaiting_confirmation: pending.count || 0,
+      message: !token ? "Hostinger API token is not configured. Add it before accepting customer payments for external domains." :
+        !paymentMethodsChecked ? "Hostinger payment methods could not be checked. External domain checkout remains blocked." :
+        !defaultPaymentMethodAvailable ? "Add a valid card or other payment method in Hostinger and set it as the default before accepting external domain payments." :
+        "Hostinger API and default payment method are ready for domain registration." });
   }
 
   if (action === "admin-list-domain-orders") {
@@ -488,6 +504,25 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!response.ok) return json({ error: "Could not refresh the Hostinger domain portfolio." }, 502);
     const confirmed = portfolio.find((item: any) => String(item?.domain || item?.name || "").toLowerCase() === domainOrder.domain_name);
     if (!confirmed) return json({ ok: true, still_pending: true, message: "Hostinger has not confirmed registration yet. No duplicate purchase was submitted." });
+    const detailResponse = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio/" + encodeURIComponent(domainOrder.domain_name), {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+    });
+    const detailPayload = await detailResponse.json().catch(() => ({}));
+    const detail = detailPayload?.data || detailPayload?.result || detailPayload;
+    if (!detailResponse.ok) return json({ error: "Hostinger returned the domain in its portfolio but its registration status could not be verified." }, 502);
+    const detailStatus = String(detail?.status || confirmed?.status || "").toLowerCase();
+    if (!detail?.registered_at || !detail?.expires_at) {
+      const setupResponse = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio/" + encodeURIComponent(domainOrder.domain_name) + "/setup", {
+        method: "POST", headers: { Authorization: "Bearer " + token, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({})
+      });
+      const setupPayload = await setupResponse.json().catch(() => ({}));
+      if (!setupResponse.ok) return json({ ok: true, still_pending: true, needs_attention: true,
+        message: String(setupPayload?.message || "Hostinger has the domain but needs complete WHOIS details or manual setup in hPanel before it can become active.") });
+      return json({ ok: true, still_pending: true, message: "Hostinger accepted the domain setup request. Check registration again after Hostinger completes it." });
+    }
+    if (!["active","registered","success","completed"].includes(detailStatus)) {
+      return json({ ok: true, still_pending: true, message: "Hostinger domain status is " + (detailStatus || "unconfirmed") + ". DEVPAGES will not activate it until registration is confirmed." });
+    }
     const now = new Date();
     const due = new Date(now);
     due.setUTCFullYear(due.getUTCFullYear() + Math.max(1, Number(domainOrder.price_snapshot?.period || 1)));
@@ -2037,6 +2072,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!enabledCurrencies.includes(domainOrder.currency)) return json({ error: "Paystack has not been enabled for " + domainOrder.currency + ". Choose an enabled currency or configure the account first." }, 409);
     const { data: salesRow } = await privateDb.from("platform_settings").select("value").eq("key", "domain_sales_controls").maybeSingle();
     if (salesRow?.value?.external_enabled !== true) return json({ error: "External domain sales are temporarily unavailable. Please try again later." }, 403);
+    const hostingerToken = Deno.env.get("HOSTINGER_API_TOKEN") || "";
+    if (!hostingerToken) return json({ error: "Hostinger is not ready to register domains yet. Your saved domain remains safe and no Paystack payment has been started." }, 503);
+    const methodsResponse = await fetch("https://developers.hostinger.com/api/billing/v1/payment-methods", {
+      headers: { Authorization: "Bearer " + hostingerToken, Accept: "application/json" }
+    });
+    const methodsPayload = await methodsResponse.json().catch(() => ({}));
+    const paymentMethods = Array.isArray(methodsPayload) ? methodsPayload : Array.isArray(methodsPayload?.data) ? methodsPayload.data : [];
+    const hasDefaultMethod = paymentMethods.some((method: any) => method?.is_default === true && method?.is_expired !== true && method?.is_suspended !== true);
+    if (!methodsResponse.ok || !hasDefaultMethod) return json({ error: "Add a valid payment method in Hostinger and set it as the default before paying for this domain. Your saved selection has not been charged." }, 409);
     const availabilityBase = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "");
     const availabilityResponse = await fetch(availabilityBase + "/api/domain-availability", {
       method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
