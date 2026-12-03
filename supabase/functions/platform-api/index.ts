@@ -548,6 +548,19 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, plans: [annual, monthly], monthly_amount_minor: monthlyAmount });
   }
 
+  if (action === "customer-project-subscription-status") {
+    const projectId = String(input.project_id || "");
+    if (!projectId) return json({ error: "Project ID is required." }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects").select("id,status").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Website project not found or access denied." }, 404);
+    const now = new Date().toISOString();
+    const { data: subscription, error } = await privateDb.from("hosting_subscriptions").select("id,status,current_period_end")
+      .eq("project_id", projectId).eq("customer_id", userId).eq("status", "active").gt("current_period_end", now)
+      .order("current_period_end", { ascending: false }).limit(1).maybeSingle();
+    if (error) return json({ error: "Could not verify the website hosting subscription." }, 500);
+    return json({ active: Boolean(subscription), subscription: subscription ? { id: subscription.id, current_period_end: subscription.current_period_end } : null });
+  }
+
   if (action === "create-hosting-checkout") {
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({error:"A verified account email is required for checkout."},400);
     const planId=String(input.plan_id||"");
@@ -622,8 +635,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
       const { data: domainOrder } = await privateDb.from("domain_orders").select("*").eq("paystack_payment_id", payment.id).maybeSingle();
       if (domainOrder) {
-        if (["registration_pending","registered","completed"].includes(domainOrder.status)) {
-          return json({ ok: true, domain_order: { id: domainOrder.id, status: domainOrder.status, domain_name: domainOrder.domain_name }, already_processed: true });
+        if (payment.status === "succeeded" || ["paid","registration_pending","registered","completed"].includes(domainOrder.status)) {
+          return json({ ok: true, domain_order: { id: domainOrder.id, status: domainOrder.status, domain_name: domainOrder.domain_name }, already_processed: true,
+            message: "This domain payment has already been verified. No second Hostinger purchase was submitted." });
         }
         const now = new Date().toISOString();
         await privateDb.from("payments").update({ status: "succeeded", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
@@ -1511,9 +1525,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const uploadId = String(input.upload_id || "");
     if (!projectId || !uploadId) return json({ error: "Project and ZIP upload are required" }, 400);
     const { data: project, error: projectError } = await db.from("website_projects")
-      .select("id,owner_id,name,slug,cloudflare_project_id,pages_url,production_branch")
+      .select("id,owner_id,name,slug,status,cloudflare_project_id,pages_url,production_branch")
       .eq("id", projectId).eq("owner_id", userId).maybeSingle();
     if (projectError || !project) return json({ error: "Project not found or access denied" }, 404);
+    if(project.status==="draft"){
+      const {data:subscription}=await privateDb.from("hosting_subscriptions").select("id").eq("project_id",projectId).eq("customer_id",userId)
+        .eq("status","active").gt("current_period_end",new Date().toISOString()).limit(1).maybeSingle();
+      if(!subscription)return json({error:"Pay the first year of hosting before publishing this website."},402);
+    }
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(project.slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(project.slug))
       return json({ error: "This .pages.dev address is invalid or reserved" }, 400);
 
@@ -1967,14 +1986,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const markupMinor = Math.round(markupMajor * 100);
     const registrarCostMinor = customerMinor - markupMinor;
     if (!Number.isSafeInteger(customerMinor) || registrarCostMinor <= 0) return json({ error: "The current Hostinger price is unavailable for this domain." }, 409);
-    const hostingerToken = Deno.env.get("HOSTINGER_API_TOKEN") || "";
-    if (!hostingerToken) return json({ error: "Hostinger's secure API connection is not configured yet. Your saved selection has not been charged." }, 503);
-    const availabilityResponse = await fetch("https://developers.hostinger.com/api/domains/v1/availability", {
-      method: "POST", headers: { Authorization: "Bearer " + hostingerToken, Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ domain: domain.slice(0, -(tld.length + 1)), tlds: [tld], with_alternatives: false })
+    const availabilityBase = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "");
+    const availabilityResponse = await fetch(availabilityBase + "/api/domain-availability", {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ query: domain })
     });
     const availabilityPayload = await availabilityResponse.json().catch(() => ({}));
-    const availableItems = Array.isArray(availabilityPayload) ? availabilityPayload : Array.isArray(availabilityPayload?.data) ? availabilityPayload.data : Array.isArray(availabilityPayload?.result) ? availabilityPayload.result : [];
+    const availableItems = Array.isArray(availabilityPayload?.results) ? availabilityPayload.results : Array.isArray(availabilityPayload) ? availabilityPayload : Array.isArray(availabilityPayload?.data) ? availabilityPayload.data : Array.isArray(availabilityPayload?.result) ? availabilityPayload.result : [];
     const checked = availableItems.find((item: any) => String(item?.domain || "").toLowerCase() === domain);
     if (!availabilityResponse.ok || checked?.is_available !== true) return json({ error: "Hostinger could not confirm that this domain is available. Search again before saving it." }, 409);
     const { data: saved, error } = await privateDb.from("domain_orders").insert({
@@ -2272,8 +2290,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const size=Number(input.file_size_bytes);
     if(!projectId||!path.startsWith(userId+"/"+projectId+"/")||path.split("/").length!==3||path.includes("..")||path.includes("\\")||!filename.toLowerCase().endsWith(".zip")||filename.length>240||!Number.isSafeInteger(size)||size<=0||size>52428800)
       return json({error:"Invalid upload metadata or ZIP exceeds the 50 MB limit"},400);
-    const {data:project}=await db.from("website_projects").select("id,owner_id").eq("id",projectId).maybeSingle();
+    const {data:project}=await db.from("website_projects").select("id,owner_id,status").eq("id",projectId).maybeSingle();
     if(!project||project.owner_id!==userId)return json({error:"Project not found"},404);
+    if(project.status==="draft"){
+      const {data:subscription}=await privateDb.from("hosting_subscriptions").select("id").eq("project_id",projectId).eq("customer_id",userId)
+        .eq("status","active").gt("current_period_end",new Date().toISOString()).limit(1).maybeSingle();
+      if(!subscription)return json({error:"Pay the first year of hosting before uploading your website files. Your address draft is saved."},402);
+    }
     const {data:archive,error:archiveError}=await db.storage.from("website-source-archives").download(path);
     if(archiveError||!archive||archive.size!==size)return json({error:"Uploaded ZIP object is missing or its size does not match"},400);
     const {data,error}=await privateDb.from("website_uploads").insert({
