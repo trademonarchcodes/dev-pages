@@ -93,3 +93,5 @@ footer{max-width:none;padding:28px max(calc((100% - 1200px)/2),28px);min-height:
  .dash header>span{display:none}
  .notification-trigger{width:38px;height:38px}
 }
+
+.settings-note{margin:0;color:#8da5c0;font-size:11px;line-height:1.7}.workflow .button:disabled{opacity:.6;cursor:wait}
