@@ -409,10 +409,43 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!listResponse.ok || !confirmed) {
       await privateDb.from("domain_orders").update({
         status: "registration_pending", registrar_reference: String(payload?.data?.id || payload?.id || ""),
-        admin_notes: "Hostinger accepted the purchase request, but the domain is not yet visible as registered in the Hostinger portfolio.",
+        admin_notes: "Hostinger accepted the purchase request, but the domain is not yet visible in the portfolio.",
         updated_at: new Date().toISOString()
       }).eq("id", domainOrder.id);
       return { status: "registration_pending", registrar_ready: true, message: "Hostinger accepted the request. Registration is awaiting confirmation." };
+    }
+    const detailResponse = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio/" + encodeURIComponent(domainOrder.domain_name), {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+    });
+    const detailPayload = await detailResponse.json().catch(() => ({}));
+    const detail = detailPayload?.data || detailPayload?.result || detailPayload;
+    if (!detailResponse.ok) {
+      await privateDb.from("domain_orders").update({ status: "registration_pending",
+        admin_notes: "Hostinger lists the domain, but its registration status could not yet be verified.", updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "registration_pending", registrar_ready: true, message: "Hostinger lists the domain, but registration is not yet verified." };
+    }
+    if (!detail?.registered_at || !detail?.expires_at) {
+      const setupResponse = await fetch("https://developers.hostinger.com/api/domains/v1/portfolio/" + encodeURIComponent(domainOrder.domain_name) + "/setup", {
+        method: "POST", headers: { Authorization: "Bearer " + token, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({})
+      });
+      const setupPayload = await setupResponse.json().catch(() => ({}));
+      await privateDb.from("domain_orders").update({ status: "registration_pending",
+        admin_notes: setupResponse.ok ? "Hostinger accepted domain setup; registration confirmation is still pending." :
+          "Hostinger requires WHOIS profile details or manual setup: " + String(setupPayload?.message || "Setup incomplete").slice(0, 500),
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "registration_pending", registrar_ready: true,
+        message: setupResponse.ok ? "Hostinger accepted the setup request. Registration will be activated after confirmation." :
+          "Hostinger needs domain contact details or manual setup before activation." };
+    }
+    const detailStatus = String(detail?.status || confirmed?.status || "").toLowerCase();
+    if (!["active","registered","success","completed"].includes(detailStatus)) {
+      await privateDb.from("domain_orders").update({ status: "registration_pending",
+        admin_notes: "Hostinger domain status is " + (detailStatus || "unconfirmed") + ". Awaiting registration.",
+        updated_at: new Date().toISOString()
+      }).eq("id", domainOrder.id);
+      return { status: "registration_pending", registrar_ready: true, message: "Hostinger domain status is not yet registered. DEVPAGES will keep checking." };
     }
     const now = new Date();
     const due = new Date(now);
