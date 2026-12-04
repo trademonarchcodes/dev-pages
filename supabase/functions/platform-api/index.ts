@@ -35,28 +35,26 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
       reject(new Error("ZIP archive is empty or incomplete"));
       return;
     }
-    // Accept common website ZIP layouts: repository-name/, dist/, build/, or public/.
-    // Detect the folder that actually contains index.html, then strip it only when
-    // every archive file belongs to that same folder.
-    if (stripRootFolder && output.length) {
-      const indexFile = output.find((file) => file.path.toLowerCase() === "index.html");
-      const indexPath = indexFile?.path || output.find((file) => /(?:^|\\/)index\\.html$/i.test(file.path))?.path;
-      if (indexPath && indexPath.includes("/")) {
-        const prefix = indexPath.slice(0, indexPath.lastIndexOf("/") + 1);
-        if (output.every((file) => file.path.startsWith(prefix))) {
-          for (const file of output) file.path = file.path.slice(prefix.length);
-        }
-      } else if (!indexPath) {
-        const firstSegment = output[0].path.split("/")[0];
-        const prefix = firstSegment + "/";
+    // Ignore common operating-system ZIP metadata before detecting the website root.
+    for (let i = output.length - 1; i >= 0; i--) {
+      const path = output[i].path.replace(/\\/g, "/");
+      if (path.startsWith("__MACOSX/") || path === ".DS_Store" || path.split("/").some((part) => part.startsWith("._"))) output.splice(i, 1);
+      else output[i].path = path;
+    }
+    // Accept archives containing a single enclosing project folder, even when
+    // metadata files or directory entries were added by the ZIP utility.
+    if (stripRootFolder && output.length && !output.some((file) => file.path.toLowerCase() === "index.html")) {
+      const indexes = output.filter((file) => file.path.toLowerCase().endsWith("/index.html"));
+      if (indexes.length === 1) {
+        const prefix = indexes[0].path.slice(0, -("index.html".length));
         if (output.every((file) => file.path.startsWith(prefix))) {
           for (const file of output) file.path = file.path.slice(prefix.length);
         }
       }
     }
-    if (requireIndex && !output.some((file) => file.path.toLowerCase() === "index.html")) {
+    if (requireIndex && !output.some((file) => file.path === "index.html")) {
       failed = true;
-      reject(new Error("ZIP must contain index.html at the website root. If your site is inside a folder, ZIP that folder's contents (not its parent folder)."));
+      reject(new Error("ZIP must contain an index.html file in its website root. If your ZIP contains a project folder, DEVPAGES will detect and remove that folder automatically."));
       return;
     }
     finished = true;
@@ -189,7 +187,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
   const userId = userClaims?.sub;
   const email = String(userClaims?.email || "").toLowerCase();
-  const isTestAccount = email === "trademonarchofficial@gmail.com";
+  const isTestAccount = email === "trademonarchofficial@gmail.com"; // Test credentials only; all orders use the normal production workflow.
   if (!userId) return json({ error: "Authentication required. Please sign in again and retry." }, 401);
 
   let input: Record<string, unknown>;
@@ -512,10 +510,20 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "admin-list-domain-orders") {
     if (!isAdmin) return json({ error: "Administrator access required." }, 403);
     const { data, error } = await privateDb.from("domain_orders")
-      .select("id,customer_id,domain_id,order_type,domain_name,currency,registrar_cost_minor,markup_minor,customer_total_minor,status,is_test,registrar_reference,due_at,created_at,admin_notes")
+      .select("id,customer_id,domain_id,order_type,domain_name,currency,registrar_cost_minor,markup_minor,customer_total_minor,status,is_test,registrar_reference,due_at,created_at,admin_notes,price_snapshot")
       .order("created_at", { ascending: false }).limit(100);
     if (error) return json({ error: "Could not load domain payment orders." }, 500);
     return json({ orders: data || [] });
+  }
+
+  if (action === "admin-retry-pages-address-provisioning") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const id=String(input.domain_order_id||"");
+    const {data:row,error}=await privateDb.from("domain_orders").select("*").eq("id",id).eq("order_type","pages_address").maybeSingle();
+    if(error||!row||row.is_test||!["provisioning_failed","provisioning","paid"].includes(row.status))return json({error:"Only paid live .pages.dev orders awaiting provisioning can be retried."},409);
+    await privateDb.from("domain_orders").update({status:"provisioning",updated_at:new Date().toISOString()}).eq("id",id);
+    try{const project=await provisionPaidPagesAddress(row);await audit("pages_address.admin_retry_succeeded","domain_order",id,{project_id:project.id});return json({ok:true,project,message:"Cloudflare provisioning completed."});}
+    catch(e){const detail=e instanceof Error?e.message:"Provisioning retry failed.";await privateDb.from("domain_orders").update({status:"provisioning_failed",admin_notes:detail,updated_at:new Date().toISOString()}).eq("id",id);return json({error:detail},502);}
   }
 
   if (action === "admin-retry-domain-registration") {
@@ -629,14 +637,16 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "customer-project-subscription-status") {
     const projectId = String(input.project_id || "");
     if (!projectId) return json({ error: "Project ID is required." }, 400);
-    const { data: project, error: projectError } = await db.from("website_projects").select("id,status").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    const { data: project, error: projectError } = await db.from("website_projects").select("id,status,slug").eq("id", projectId).eq("owner_id", userId).maybeSingle();
     if (projectError || !project) return json({ error: "Website project not found or access denied." }, 404);
     const now = new Date().toISOString();
     const { data: subscription, error } = await privateDb.from("hosting_subscriptions").select("id,status,current_period_end")
       .eq("project_id", projectId).eq("customer_id", userId).eq("status", "active").gt("current_period_end", now)
       .order("current_period_end", { ascending: false }).limit(1).maybeSingle();
     if (error) return json({ error: "Could not verify the website hosting subscription." }, 500);
-    return json({ active: Boolean(subscription), subscription: subscription ? { id: subscription.id, current_period_end: subscription.current_period_end } : null });
+    if(subscription)return json({active:true,subscription:{id:subscription.id,current_period_end:subscription.current_period_end}});
+    const {data:includedAddress}=await privateDb.from("external_domains").select("id,domain_name,expires_at").eq("project_id",projectId).eq("owner_id",userId).eq("registrar","cloudflare").eq("status","active").gt("expires_at",now).limit(1).maybeSingle();
+    return json({active:Boolean(includedAddress),included_address:Boolean(includedAddress),address:includedAddress?{domain_name:includedAddress.domain_name,expires_at:includedAddress.expires_at}:null,subscription:null});
   }
 
   if (action === "create-hosting-checkout") {
@@ -664,7 +674,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if(existing)return json({error:"This website already has a hosting subscription. Use its renewal action instead."},409);
     }
     const orderNumber="DVP-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
-    const {data:order,error:orderError}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency:plan.currency,subtotal_minor:plan.amount_minor,total_minor:plan.amount_minor,status:"pending",is_test:isTestAccount}).select("id,order_number").single();
+    const {data:order,error:orderError}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency:plan.currency,subtotal_minor:plan.amount_minor,total_minor:plan.amount_minor,status:"pending",is_test: false}).select("id,order_number").single();
     if(orderError||!order)return json({error:"Could not create the hosting order."},500);
     const {error:itemError}=await privateDb.from("order_items").insert({order_id:order.id,description_snapshot:plan.name+" ("+plan.interval+" hosting)",quantity:1,unit_amount_minor:plan.amount_minor,total_amount_minor:plan.amount_minor,price_snapshot:{plan_id:plan.id,code:plan.code,name:plan.name,interval:plan.interval,currency:plan.currency,amount_minor:plan.amount_minor}});
     if(itemError){await privateDb.from("orders").delete().eq("id",order.id);return json({error:"Could not save the order price snapshot."},500);}
@@ -677,7 +687,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       subscription=data;
     }
     const reference="DVP"+crypto.randomUUID().replaceAll("-","").slice(0,28);
-    const {data:payment,error:paymentError}=await privateDb.from("payments").insert({order_id:order.id,provider:isTestAccount?"test":"paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency:plan.currency,amount_minor:plan.amount_minor,status:"initialized",is_test:isTestAccount}).select("id").single();
+    const {data:payment,error:paymentError}=await privateDb.from("payments").insert({order_id:order.id,provider: "paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency:plan.currency,amount_minor:plan.amount_minor,status:"initialized",is_test: false}).select("id").single();
     if(paymentError||!payment)return json({error:"Could not create the payment record."},500);
     const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"").replace(/\/$/,"");
     try{
@@ -698,6 +708,85 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     }
   }
 
+  const provisionPaidPagesAddress = async (row:any) => {
+    const slug=String(row.domain_name||"").replace(/\.pages\.dev$/i,"");
+    if(!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug))throw new Error("Invalid saved .pages.dev address.");
+    if(row.registrar_reference){
+      const accountId=String(row.admin_notes||"").match(/Cloudflare account ([a-f0-9]{32})/)?.[1]||"";
+      const {data:acct}=await privateDb.from("devcloud_accounts").select("id,account_id").eq("account_id",accountId).maybeSingle();
+      if(acct){
+        const c=await cloudflareCredentialsForAccount(accountId);
+        const check=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+slug,{headers:{Authorization:"Bearer "+c.apiToken}});
+        if(check.ok){
+          const {data:project,error:pe}=await db.from("website_projects").insert({owner_id:row.customer_id,name:slug,slug,status:"draft",cloudflare_project_id:row.registrar_reference,pages_url:"https://"+row.domain_name,production_branch:"main"}).select("id,slug,cloudflare_project_id,pages_url").single();
+          if(pe||!project)throw new Error("Cloudflare project is confirmed, but the DEVPAGES project record still needs recovery.");
+          await privateDb.from("devcloud_project_assignments").upsert({project_id:project.id,devcloud_account_id:acct.id,cloudflare_project_id:row.registrar_reference},{onConflict:"project_id"});
+          const expires=row.due_at||new Date(Date.now()+365*86400000).toISOString();
+          await privateDb.from("external_domains").upsert({owner_id:row.customer_id,project_id:project.id,domain_name:row.domain_name,registrar:"cloudflare",registrar_reference:row.registrar_reference,status:"active",registered_at:new Date().toISOString(),expires_at:expires,renewal_mode:"manual",purchase_currency:row.currency,customer_price_minor:row.price_snapshot?.monthly_renewal_minor||(row.currency==="NGN"?550000:367),admin_notes:"DEVPAGES .pages.dev address"},{onConflict:"domain_name"});
+          await privateDb.from("domain_orders").update({status:"registered",completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",row.id);
+          return project;
+        }
+      }
+    }
+    const {data:existing}=await db.from("website_projects").select("id,slug,cloudflare_project_id,pages_url").eq("owner_id",row.customer_id).eq("slug",slug).maybeSingle();
+    if(existing){
+      const accountId=String(row.admin_notes||"").match(/Cloudflare account ([a-f0-9]{32})/)?.[1]||"";
+      const {data:acct}=accountId?await privateDb.from("devcloud_accounts").select("id").eq("account_id",accountId).maybeSingle():{data:null};
+      if(acct)await privateDb.from("devcloud_project_assignments").upsert({project_id:existing.id,devcloud_account_id:acct.id,cloudflare_project_id:existing.cloudflare_project_id},{onConflict:"project_id"});
+      const expires=row.due_at||new Date(Date.now()+365*86400000).toISOString();
+      await privateDb.from("external_domains").upsert({owner_id:row.customer_id,project_id:existing.id,domain_name:row.domain_name,registrar:"cloudflare",registrar_reference:existing.cloudflare_project_id,status:"active",registered_at:new Date().toISOString(),expires_at:expires,renewal_mode:"manual",purchase_currency:row.currency,customer_price_minor:row.price_snapshot?.monthly_renewal_minor||(row.currency==="NGN"?550000:367),admin_notes:"DEVPAGES .pages.dev address"},{onConflict:"domain_name"});
+      await privateDb.from("domain_orders").update({status:"registered",completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",row.id);
+      return existing;
+    }
+    const {data:accounts}=await privateDb.from("devcloud_accounts").select("id,name,account_id,capacity").eq("is_active",true).order("created_at",{ascending:true});
+    const candidates=accounts?.length?accounts:(Deno.env.get("CLOUDFLARE_ACCOUNT_ID")?[{id:null,name:"Default Cloudflare account",account_id:Deno.env.get("CLOUDFLARE_ACCOUNT_ID"),capacity:100}]:[]);
+    let chosen:any=null,cred:any=null;
+    for(const acct of candidates){const c=await cloudflareCredentialsForAccount(acct.account_id);if(!c.apiToken)continue;const res=await fetch("https://api.cloudflare.com/client/v4/accounts/"+acct.account_id+"/pages/projects?page=1&per_page=10",{headers:{Authorization:"Bearer "+c.apiToken}});const p=await res.json().catch(()=>({}));if(!res.ok||p.success!==true)continue;let count=Number(p.result_info?.total_count||(p.result||[]).length);if(!p.result_info?.total_count){for(let page=2;page<=Number(p.result_info?.total_pages||1);page++){const nr=await fetch("https://api.cloudflare.com/client/v4/accounts/"+acct.account_id+"/pages/projects?page="+page+"&per_page=10",{headers:{Authorization:"Bearer "+c.apiToken}});const np=await nr.json().catch(()=>({}));if(!nr.ok||np.success!==true)throw new Error("Could not count projects in "+acct.name);count+=(np.result||[]).length;}}if(count<Number(acct.capacity||100)){chosen=acct;cred=c;break;}}
+    if(!chosen)throw new Error("No active DevCloud account has available project capacity and a working Pages token.");
+    const response=await fetch("https://api.cloudflare.com/client/v4/accounts/"+chosen.account_id+"/pages/projects",{method:"POST",headers:{Authorization:"Bearer "+cred.apiToken,"Content-Type":"application/json"},body:JSON.stringify({name:slug,production_branch:"main"})});
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok||payload.success!==true||!payload.result?.id)throw new Error("Cloudflare could not create the Pages project: "+(payload.errors||[]).map((x:any)=>x.message).join("; "));
+    const cfid=String(payload.result.id),expires=new Date(Date.now()+365*86400000).toISOString();
+    await privateDb.from("domain_orders").update({registrar_reference:cfid,due_at:expires,admin_notes:"Cloudflare account "+chosen.account_id+"; project "+cfid,updated_at:new Date().toISOString()}).eq("id",row.id);
+    const {data:project,error:projectError}=await db.from("website_projects").insert({owner_id:row.customer_id,name:slug,slug,status:"draft",cloudflare_project_id:cfid,pages_url:"https://"+row.domain_name,production_branch:"main"}).select("id,slug,cloudflare_project_id,pages_url").single();
+    if(projectError||!project)throw new Error("Cloudflare created the project but DEVPAGES could not save its dashboard record. The project ID is recorded for recovery.");
+    if(chosen.id){const {error:ae}=await privateDb.from("devcloud_project_assignments").insert({project_id:project.id,devcloud_account_id:chosen.id,cloudflare_project_id:cfid});if(ae)throw new Error("Project created but DevCloud assignment needs administrator attention.");}
+    const {error:de}=await privateDb.from("external_domains").insert({owner_id:row.customer_id,project_id:project.id,domain_name:row.domain_name,registrar:"cloudflare",registrar_reference:cfid,status:"active",registered_at:new Date().toISOString(),expires_at:expires,renewal_mode:"manual",purchase_currency:row.currency,customer_price_minor:row.price_snapshot?.monthly_renewal_minor|| (row.currency==="NGN"?550000:367),admin_notes:"DEVPAGES .pages.dev address"});
+    if(de&&de.code!=="23505")throw new Error("Project created but its address record needs administrator attention.");
+    await privateDb.from("domain_orders").update({status:"registered",completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",row.id);
+    await audit("pages_address.provisioned","website_project",project.id,{domain_name:row.domain_name,devcloud:chosen.name});
+    return project;
+  };
+
+  if (action === "resume-pages-address-provisioning") {
+    const orderId=String(input.domain_order_id||"");
+    if(!orderId)return json({error:"The paid address order is required."},400);
+    const {data:row,error:rowError}=await privateDb.from("domain_orders").select("*").eq("id",orderId).eq("customer_id",userId).eq("order_type","pages_address").maybeSingle();
+    if(rowError||!row)return json({error:"Paid .pages.dev order not found."},404);
+    
+    if(row.status==="registered"){
+      const {data:project}=await db.from("website_projects").select("id,name,slug,pages_url,status").eq("owner_id",userId).eq("slug",String(row.domain_name).replace(/\\.pages\\.dev$/i,"")).maybeSingle();
+      if(project)return json({ok:true,already_provisioned:true,project,message:"Your address is ready. Connect GitHub or upload your website ZIP."});
+    }
+    if(!["paid","provisioning","provisioning_failed","registered"].includes(String(row.status)))return json({error:"This address is not awaiting Cloudflare setup."},409);
+    if(!row.paystack_payment_id||!row.order_id)return json({error:"The verified payment record could not be located. Contact support before retrying."},409);
+    const {data:payment}=await privateDb.from("payments").select("id,status,provider,is_test").eq("id",row.paystack_payment_id).eq("order_id",row.order_id).maybeSingle();
+    const validPayment=payment?.status==="succeeded"&&payment.provider==="paystack"&&!payment.is_test;if(!validPayment)return json({error:"Cloudflare setup can only resume after a verified Paystack payment."},409);
+    await privateDb.from("domain_orders").update({status:"provisioning",updated_at:new Date().toISOString()}).eq("id",row.id);
+    try{
+      const project=await provisionPaidPagesAddress(row);
+      return json({ok:true,project,domain_order:{id:row.id,status:"registered",domain_name:row.domain_name},message:"Cloudflare setup is complete. You can now upload your website ZIP or connect GitHub."});
+    }catch(error){
+      const detail=error instanceof Error?error.message:"Cloudflare provisioning failed.";
+      const {data:latest}=await privateDb.from("domain_orders").select("admin_notes").eq("id",row.id).maybeSingle();
+      const prior=String(latest?.admin_notes||row.admin_notes||"");
+      const accountMarker=prior.match(/Cloudflare account [a-f0-9]{32}(?:; project [a-f0-9-]+)?/i)?.[0];
+      const notes=(accountMarker?accountMarker+"; ":"")+ "Provisioning retry: "+detail;
+      await privateDb.from("domain_orders").update({status:"provisioning_failed",admin_notes:notes,updated_at:new Date().toISOString()}).eq("id",row.id);
+      return json({error:"Your payment is safe and has not been charged again. Cloudflare setup could not finish: "+detail},502);
+    }
+  }
+
   if (action === "verify-hosting-payment") {
     const reference=String(input.reference||"");
     if(!reference||reference.length>120)return json({error:"A valid payment reference is required."},400);
@@ -705,13 +794,48 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(error||!payment)return json({error:"Payment reference not found."},404);
     const {data:order}=await privateDb.from("orders").select("customer_id").eq("id",payment.order_id).maybeSingle();
     if(!order||order.customer_id!==userId)return json({error:"Payment does not belong to this account."},403);
-    const testPayment=payment.is_test===true && payment.provider==="test";
-    if(testPayment && !isTestAccount && !isAdmin)return json({error:"This test payment can only be verified by its designated account."},403);
-    if(!testPayment && (payment.provider!=="paystack" || payment.is_test===true))return json({error:"This payment cannot be verified in the live Paystack environment."},409);
+    const testPayment=isTestAccount;
+    if(payment.provider!=="paystack" || payment.is_test===true)return json({error:"This payment record is not a standard Paystack order."},409);
+    if(payment.provider!=="paystack" || payment.is_test===true)return json({error:"This payment record is not a standard Paystack order."},409);
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},testPayment);
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
       const { data: domainOrder } = await privateDb.from("domain_orders").select("*").eq("paystack_payment_id", payment.id).maybeSingle();
+      if(domainOrder?.order_type==="renewal"&&domainOrder.price_snapshot?.internal_pages_address===true){
+        const {data:renewal,error:renewalError}=await privateDb.rpc("complete_pages_address_renewal",{
+          p_domain_order_id:domainOrder.id,
+          p_payment_id:payment.id,
+          p_owner_id:userId,
+          p_verified_transaction_id:Number(verified.id||0)||null
+        });
+        if(renewalError||!renewal?.ok)return json({error:"Payment was verified, but DEVPAGES could not safely complete the renewal. Contact support before paying again."},500);
+        await audit("domain.pages_address_renewed","external_domain",domainOrder.domain_id,{
+          domain_order_id:domainOrder.id,
+          payment_id:payment.id,
+          expires_at:renewal.expires_at
+        });
+        return json({
+          ok:true,
+          domain_order:{id:domainOrder.id,status:"completed",domain_name:domainOrder.domain_name},
+          already_processed:renewal.already_processed===true,
+          expires_at:renewal.expires_at,
+          message:"Monthly renewal payment confirmed. Your address is extended for 30 days."
+        });
+      }
+      if(domainOrder?.order_type==="pages_address"){
+        if(payment.status==="succeeded"&&domainOrder.status==="registered"){
+          const slug=String(domainOrder.domain_name||"").replace(/\\.pages\\.dev$/i,"");
+          const {data:project}=await db.from("website_projects").select("id,name,slug,pages_url,status").eq("owner_id",userId).eq("slug",slug).maybeSingle();
+          return json({ok:true,domain_order:{id:domainOrder.id,status:"registered",domain_name:domainOrder.domain_name,order_type:"pages_address"},project,already_processed:true,message:"Your .pages.dev address is ready. Upload your website ZIP or connect GitHub."});
+        }
+        const now=new Date().toISOString();
+        await privateDb.from("payments").update({status:"succeeded",provider_transaction_id:Number(verified.id||0)||null,settled_at:now,callback_verified_at:now}).eq("id",payment.id);
+        await privateDb.from("orders").update({status:"paid",paid_at:now}).eq("id",payment.order_id);
+        
+        await privateDb.from("domain_orders").update({status:"provisioning",updated_at:now}).eq("id",domainOrder.id);
+        try{const project=await provisionPaidPagesAddress(domainOrder);return json({ok:true,domain_order:{id:domainOrder.id,status:"registered",domain_name:domainOrder.domain_name,order_type:"pages_address"},project,message:"Your .pages.dev address is provisioned. Upload your website ZIP or connect GitHub from the deployment workspace."});}
+        catch(e){const detail=e instanceof Error?e.message:"Cloudflare provisioning failed.";const {data:latest}=await privateDb.from("domain_orders").select("admin_notes").eq("id",domainOrder.id).maybeSingle();const prior=String(latest?.admin_notes||domainOrder.admin_notes||"");const marker=prior.match(/Cloudflare account [a-f0-9]{32}(?:; project [a-f0-9-]+)?/i)?.[0];await privateDb.from("domain_orders").update({status:"provisioning_failed",admin_notes:(marker?marker+"; ":"")+"Provisioning error: "+detail,updated_at:new Date().toISOString()}).eq("id",domainOrder.id);await audit("pages_address.provisioning_failed","domain_order",domainOrder.id,{reference,detail});return json({ok:true,payment_verified:true,domain_order:{id:domainOrder.id,status:"provisioning_failed",domain_name:domainOrder.domain_name,order_type:"pages_address"},message:"Payment is confirmed, but provisioning needs administrator retry. "+detail});}
+      }
       if (domainOrder) {
         if (payment.status === "succeeded" || ["paid","registration_pending","registered","completed"].includes(domainOrder.status)) {
           return json({ ok: true, domain_order: { id: domainOrder.id, status: domainOrder.status, domain_name: domainOrder.domain_name }, already_processed: true,
@@ -721,22 +845,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         await privateDb.from("payments").update({ status: "succeeded", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
         await privateDb.from("orders").update({ status: "paid", paid_at: now }).eq("id", payment.order_id);
         await privateDb.from("domain_orders").update({ status: "paid", updated_at: now }).eq("id", domainOrder.id);
-        if (testPayment) {
-          await audit("domain.test_payment_verified", "domain_order", domainOrder.id, { reference, currency: payment.currency });
-          return json({ ok: true, test_mode: true, domain_order: { id: domainOrder.id, domain_name: domainOrder.domain_name, status: "paid" },
-            message: "Test payment verified. No real Hostinger purchase was made." });
-        }
         const registration = await hostingerDomainRegistration({ ...domainOrder, status: "paid" });
         await audit("domain.payment_verified", "domain_order", domainOrder.id, { reference, currency: payment.currency, registrar_status: registration.status });
         return json({ ok: true, domain_order: { id: domainOrder.id, domain_name: domainOrder.domain_name, status: registration.status },
           registration, message: registration.message });
-      }
-      if(testPayment){
-        const settled=await privateDb.rpc("process_test_hosting_payment",{p_reference:reference,p_customer_id:userId});
-        if(settled.error)return json({error:"Paystack test payment verified but hosting activation failed: "+settled.error.message},500);
-        const domainReconnection = await reconnectSubscriptionDomains(settled.data?.subscription_id);
-        await audit("billing.test_payment_verified","payment",payment.id,{reference,currency:payment.currency,domains_reconnected:domainReconnection.reconnected||0});
-        return json({ok:true,settlement:settled.data,test_mode:true,domain_reconnection:domainReconnection});
       }
       if(verified.status!=="success"||Number(verified.amount)!==Number(payment.amount_minor)||verified.currency!==payment.currency)
         return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
@@ -822,10 +934,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data:prior}=await privateDb.from("refunds").select("amount_minor,status").eq("payment_id",paymentId).in("status",["pending","succeeded"]);
     const already=(prior||[]).reduce((sum:number,x:any)=>sum+Number(x.amount_minor),0);
     if(amount+already>Number(payment.amount_minor))return json({error:"Refund exceeds the remaining refundable amount.",remaining_minor:Number(payment.amount_minor)-already},400);
-    const testPayment=payment.is_test===true && payment.provider==="test";
+    const testPayment=isTestAccount;
     try{
       const result=await paystackRequest("/refund",{method:"POST",body:JSON.stringify({transaction:payment.provider_reference,amount,currency:payment.currency,customer_note:reason,merchant_note:"DEVPAGES refund"})},testPayment);
-      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:result.reference||result.refund_reference||(result.id?"paystack-refund-id:"+String(result.id):null),amount_minor:amount,currency:payment.currency,status:"pending",reason,is_test:testPayment}).select("id,status").single();
+      const {data:refund,error:saveError}=await privateDb.from("refunds").insert({payment_id:payment.id,provider_reference:result.reference||result.refund_reference||(result.id?"paystack-refund-id:"+String(result.id):null),amount_minor:amount,currency:payment.currency,status:"pending",reason,is_test:false}).select("id,status").single();
       if(saveError)return json({error:"Paystack accepted the refund but DEVPAGES could not save its record. Contact support before retrying."},500);
       await audit("billing.refund_requested","refund",refund.id,{payment_id:payment.id,amount_minor:amount,currency:payment.currency});
       return json({ok:true,refund});
@@ -1061,7 +1173,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(existing?.status==="paid")return json({error:"Your application payment is already confirmed and is awaiting activation."},409);
     if(existing?.status==="pending"&&existing.checkout_url)return json({ok:true,authorization_url:existing.checkout_url,reference:existing.provider_reference,currency,amount_minor:amount,reused:true});
     const reference="DVPARTNER"+crypto.randomUUID().replaceAll("-","").slice(0,24);
-    const {data:application,error:insertError}=await privateDb.from("developer_partner_applications").insert({user_id:userId,email,currency,amount_minor:amount,status:"pending",provider:isTestAccount?"test":"paystack",provider_reference:reference,is_test:isTestAccount}).select("id").single();
+    const {data:application,error:insertError}=await privateDb.from("developer_partner_applications").insert({user_id:userId,email,currency,amount_minor:amount,status:"pending",provider: "paystack",provider_reference:reference,is_test: false}).select("id").single();
     if(insertError)return json({error:"Could not create your application."},500);
     const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpages.pages.dev").replace(/\/$/,"");
     try{
@@ -1084,8 +1196,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(error||!application)return json({error:"Application payment not found."},404);
     if(application.user_id!==userId&&!isAdmin)return json({error:"This application belongs to another account."},403);
     if(application.status==="approved")return json({ok:true,status:application.status,role:"developer"});
-    const testPayment=application.is_test===true && application.provider==="test" && application.email==="trademonarchofficial@gmail.com";
-    if(testPayment && !isTestAccount && !isAdmin)return json({error:"This test application can only be verified by its designated account."},403);
+    const testPayment=isTestAccount;
+    if(application.provider!=="paystack" || application.is_test===true)return json({error:"This application does not have a standard Paystack payment record."},409);
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},testPayment);
       if(verified.status!=="success"||Number(verified.amount)!==Number(application.amount_minor)||verified.currency!==application.currency)return json({error:"Payment verification did not match the required amount and currency."},409);
@@ -1204,7 +1316,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const {data,error}=await privateDb.from("client_payment_records").insert({
       agreement_id:agreementId,developer_id:userId,amount_minor:amount,currency:agreement.currency,
       remittance_due_minor:due,payment_reference:String(input.payment_reference||"").slice(0,160)||null,
-      paid_at:input.paid_at||new Date().toISOString(),notes:String(input.notes||"").slice(0,1000),is_test:isTestAccount
+      paid_at:input.paid_at||new Date().toISOString(),notes:String(input.notes||"").slice(0,1000),is_test: false
     }).select("id").single();
     if(error)return json({error:error.message},400);
     const ledger=await privateDb.rpc("post_developer_client_payment",{p_record_id:data.id});
@@ -1398,7 +1510,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     try {
       const payload = base64Url(new TextEncoder().encode(JSON.stringify({ uid: userId, ts: Date.now(), nonce: base64Url(crypto.getRandomValues(new Uint8Array(18))) })));
       const state = payload + "." + await githubStateSignature(payload);
-      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpages.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
+      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
       const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, scope: "repo read:user", state });
       return json({ ok: true, authorization_url: "https://github.com/login/oauth/authorize?" + params.toString() });
     } catch (error) {
@@ -1425,7 +1537,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       const clientId = Deno.env.get("GITHUB_CLIENT_ID") || "";
       const clientSecret = Deno.env.get("GITHUB_CLIENT_SECRET") || "";
       if (!clientId || !clientSecret) return json({ error: "GitHub OAuth client credentials are not configured" }, 503);
-      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpages.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
+      const redirectUri = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\/$/, "") + "/auth/github/callback";
       const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
         method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri })
@@ -1469,6 +1581,110 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : "GitHub token could not be read" }, 500);
     }
+  }
+
+  if (action === "github-enable-auto-deploy") {
+    const projectId=String(input.project_id||"");
+    const fullName=String(input.repository_full_name||"");
+    const branch=String(input.branch||"");
+    if(!projectId||!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)||!/^[A-Za-z0-9._/-]{1,120}$/.test(branch)||branch.includes(".."))return json({error:"Choose a valid GitHub repository and production branch."},400);
+    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,slug,cloudflare_project_id,status,source_type").eq("id",projectId).eq("owner_id",userId).maybeSingle();
+    if(projectError||!project)return json({error:"Website project not found or access denied."},404);
+    if(!project.cloudflare_project_id)return json({error:"This address has not finished Cloudflare setup yet. Complete address setup first."},409);
+    const {data:connection,error:connectionError}=await privateDb.from("github_connections").select("id,encrypted_token_ref").eq("user_id",userId).maybeSingle();
+    if(connectionError||!connection)return json({error:"Connect your GitHub account first."},400);
+    const {accountId,apiToken}=await cloudflareCredentialsForProject(projectId);
+    if(!accountId||!apiToken)return json({error:"The assigned DevCloud account has no usable Cloudflare Pages token."},503);
+    try{
+      const githubToken=await decryptGithubToken(connection.encrypted_token_ref);
+      const repoResponse=await fetch("https://api.github.com/repos/"+fullName,{headers:{Authorization:"Bearer "+githubToken,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}});
+      const repo=await repoResponse.json();
+      if(!repoResponse.ok||!repo.id||!repo.owner?.id)return json({error:"The selected GitHub repository is unavailable to your connected account."},403);
+      const sourceConfig={
+        owner:String(repo.owner.login),owner_id:String(repo.owner.id),repo_name:String(repo.name),repo_id:String(repo.id),
+        production_branch:branch,production_deployments_enabled:true,preview_deployment_setting:"all",
+        preview_branch_includes:[],preview_branch_excludes:[],path_includes:["*"],path_excludes:[],pr_comments_enabled:true
+      };
+      const projectUrl="https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+project.slug;
+      let cloudflareResponse=await fetch(projectUrl,{
+        method:"PATCH",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},
+        body:JSON.stringify({production_branch:branch,source:{type:"github",config:sourceConfig}})
+      });
+      let result=await cloudflareResponse.json().catch(()=>({}));
+      if(!cloudflareResponse.ok||result.success!==true){
+        const detail=(result.errors||[]).map((x:any)=>x.message).join("; ")||"Cloudflare could not connect this repository.";
+        // Cloudflare Pages cannot convert a Direct Upload project to Git integration.
+        // For an unused draft, verify GitHub integration on a temporary project first,
+        // then replace the empty Direct Upload project under the same pages.dev name.
+        if(project.source_type!=="github_auto"&&project.status==="draft"){
+          const tempSlug=project.slug.slice(0,38)+"-gitcheck-"+crypto.randomUUID().slice(0,6);
+          const tempResponse=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects",{
+            method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},
+            body:JSON.stringify({name:tempSlug,production_branch:branch,source:{type:"github",config:sourceConfig}})
+          });
+          const tempData=await tempResponse.json().catch(()=>({}));
+          if(!tempResponse.ok||tempData.success!==true||!tempData.result?.id){
+            const tempDetail=(tempData.errors||[]).map((x:any)=>x.message).join("; ")||detail;
+            if(/8000011|8000124|installation|authorize/i.test(tempDetail))return json({error:"Cloudflare needs permission to access this GitHub repository. Install or authorize the Cloudflare Workers & Pages GitHub App for this repository in GitHub, then retry. "+tempDetail},409);
+            return json({error:"GitHub integration could not be prepared. Your existing website address has not been changed. "+tempDetail},502);
+          }
+          const tempDelete=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+tempSlug,{
+            method:"DELETE",headers:{Authorization:"Bearer "+apiToken}
+          });
+          const tempDeleteData=await tempDelete.json().catch(()=>({}));
+          if(!tempDelete.ok||tempDeleteData.success!==true)return json({error:"GitHub access was verified, but the temporary validation project could not be cleaned up. Your purchased address has not been changed."},502);
+          const removeResponse=await fetch(projectUrl,{method:"DELETE",headers:{Authorization:"Bearer "+apiToken}});
+          const removeData=await removeResponse.json().catch(()=>({}));
+          if(!removeResponse.ok||removeData.success!==true)return json({error:"GitHub access was verified, but the unused Direct Upload project could not be replaced. Your address is unchanged. "+((removeData.errors||[]).map((x:any)=>x.message).join("; "))},502);
+          cloudflareResponse=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects",{
+            method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},
+            body:JSON.stringify({name:project.slug,production_branch:branch,source:{type:"github",config:sourceConfig}})
+          });
+          result=await cloudflareResponse.json().catch(()=>({}));
+          if(!cloudflareResponse.ok||result.success!==true||!result.result?.id){
+            // Restore the original Direct Upload project if Git integration creation fails.
+            const restore=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects",{
+              method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},
+              body:JSON.stringify({name:project.slug,production_branch:"main"})
+            });
+            const restored=await restore.json().catch(()=>({}));
+            if(restore.ok&&restored.success===true&&restored.result?.id){
+              await db.from("website_projects").update({cloudflare_project_id:String(restored.result.id)}).eq("id",projectId).eq("owner_id",userId);
+              await privateDb.from("devcloud_project_assignments").update({cloudflare_project_id:String(restored.result.id)}).eq("project_id",projectId);
+              await privateDb.from("external_domains").update({registrar_reference:String(restored.result.id)}).eq("project_id",projectId);
+              await privateDb.from("domain_orders").update({registrar_reference:String(restored.result.id),admin_notes:"Cloudflare account "+accountId+"; project "+String(restored.result.id),updated_at:new Date().toISOString()}).eq("customer_id",userId).eq("domain_name",project.slug+".pages.dev");
+            }
+            return json({error:"Cloudflare could not finish creating the Git-connected project. "+((result.errors||[]).map((x:any)=>x.message).join("; ")||"Please retry; your address has been restored where possible.")},502);
+          }
+          const newCloudflareProjectId=String(result.result.id);
+          const {error:projectIdSaveError}=await db.from("website_projects").update({cloudflare_project_id:newCloudflareProjectId}).eq("id",projectId).eq("owner_id",userId);
+          if(projectIdSaveError)return json({error:"Git-connected project was created, but DEVPAGES could not update its project reference. Contact support before deploying."},500);
+          await privateDb.from("devcloud_project_assignments").update({cloudflare_project_id:newCloudflareProjectId}).eq("project_id",projectId);
+          await privateDb.from("external_domains").update({registrar_reference:newCloudflareProjectId}).eq("project_id",projectId);
+          await privateDb.from("domain_orders").update({registrar_reference:newCloudflareProjectId,admin_notes:"Cloudflare account "+accountId+"; project "+newCloudflareProjectId,updated_at:new Date().toISOString()}).eq("customer_id",userId).eq("domain_name",project.slug+".pages.dev");
+        }else{
+          if(/8000011|8000124|installation|authorize/i.test(detail))return json({error:"Cloudflare needs permission to access this GitHub repository. Install or authorize the Cloudflare Workers & Pages GitHub App for this repository in GitHub, then retry. "+detail},409);
+          return json({error:detail},502);
+        }
+      }
+      const {error:repoSaveError}=await privateDb.from("project_repositories").upsert({
+        project_id:projectId,connection_id:connection.id,repository_full_name:fullName,
+        repository_id:repo.id,branch_name:branch,root_directory:"/"
+      },{onConflict:"project_id"});
+      if(repoSaveError)return json({error:"Cloudflare connected the repository, but DEVPAGES could not save its repository details: "+repoSaveError.message},500);
+      const {error:projectSaveError}=await db.from("website_projects").update({source_type:"github_auto",production_branch:branch,status:"deploying"}).eq("id",projectId).eq("owner_id",userId);
+      if(projectSaveError)return json({error:"Cloudflare connected the repository, but DEVPAGES could not save deployment settings: "+projectSaveError.message},500);
+      let initialDeployment=null;
+      try{
+        const trigger=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+project.slug+"/deployments",{
+          method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify({branch})
+        });
+        const triggerData=await trigger.json().catch(()=>({}));
+        if(trigger.ok&&triggerData.success===true)initialDeployment=triggerData.result||null;
+      }catch{}
+      await audit("website.github_auto_deploy_enabled","website_project",projectId,{repository:fullName,branch});
+      return json({ok:true,mode:"automatic",repository:fullName,branch,initial_deployment_started:Boolean(initialDeployment),message:"GitHub automatic deployment is connected. New pushes to the selected production branch will deploy automatically."});
+    }catch(error){return json({error:error instanceof Error?error.message:"Could not enable GitHub automatic deployment."},502);}
   }
 
   if (action === "github-project-repository") {
@@ -1609,7 +1825,10 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(project.status==="draft"){
       const {data:subscription}=await privateDb.from("hosting_subscriptions").select("id").eq("project_id",projectId).eq("customer_id",userId)
         .eq("status","active").gt("current_period_end",new Date().toISOString()).limit(1).maybeSingle();
-      if(!subscription)return json({error:"Pay the first year of hosting before publishing this website."},402);
+      if(!subscription){
+        const {data:includedAddress}=await privateDb.from("external_domains").select("id").eq("project_id",projectId).eq("owner_id",userId).eq("registrar","cloudflare").eq("status","active").gt("expires_at",new Date().toISOString()).limit(1).maybeSingle();
+        if(!includedAddress)return json({error:"Pay for an active hosting plan or provision a paid DEVPAGES .pages.dev address before publishing this website."},402);
+      }
     }
     if (!/^[a-z0-9][a-z0-9-]{1,55}$/.test(project.slug) || ["www","api","admin","devpages","support","mail","ftp"].includes(project.slug))
       return json({ error: "This .pages.dev address is invalid or reserved" }, 400);
@@ -2058,6 +2277,23 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const domain = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
     const currency = String(input.currency || "NGN").toUpperCase();
     const itemId = String(input.item_id || "");
+    if (domain.endsWith(".pages.dev")) {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "A verified account email is required." }, 400);
+      if (!["NGN", "USD"].includes(currency)) return json({ error: "Choose NGN or USD." }, 400);
+      const slug=domain.slice(0,-".pages.dev".length);
+      if(!/^[a-z0-9][a-z0-9-]{1,55}$/.test(slug)||["www","api","admin","devpages","devlyon","support","mail","ftp"].includes(slug))return json({error:"Enter a valid, non-reserved .pages.dev address."},400);
+      const {data:controls}=await privateDb.from("platform_settings").select("value").eq("key","domain_sales_controls").maybeSingle();
+      if(controls?.value?.internal_enabled!==true)return json({error:".pages.dev address sales are temporarily unavailable."},403);
+      const {data:accounts}=await privateDb.from("devcloud_accounts").select("account_id,name").eq("is_active",true);
+      const list=accounts?.length?accounts:[{account_id:Deno.env.get("CLOUDFLARE_ACCOUNT_ID")||"",name:"Default Cloudflare account"}];
+      if(!list.some((x:any)=>x.account_id))return json({error:"No active Cloudflare account is configured."},503);
+      for(const acct of list){const c=await cloudflareCredentialsForAccount(acct.account_id);if(!c.apiToken)return json({error:acct.name+" is missing its Cloudflare API token."},503);const res=await fetch("https://api.cloudflare.com/client/v4/accounts/"+acct.account_id+"/pages/projects/"+slug,{headers:{Authorization:"Bearer "+c.apiToken}});if(res.status===404)continue;if(res.ok)return json({error:"This .pages.dev address is already registered."},409);return json({error:"Cloudflare could not confirm address availability."},502);}
+      const total=currency==="NGN"?1600000:1000,monthly=currency==="NGN"?550000:367;
+      const {data:saved,error}=await privateDb.from("domain_orders").insert({customer_id:userId,order_type:"pages_address",domain_name:domain,currency,registrar_cost_minor:total,markup_minor:0,processing_buffer_minor:0,customer_total_minor:total,status:"pending_payment",is_test: false,price_snapshot:{provider:"Cloudflare Pages",internal_pages_address:true,period:1,period_unit:"year",registration_price_minor:total,monthly_renewal_minor:monthly,saved_for_later:true,currency}}).select("id,domain_name,currency,customer_total_minor,status,created_at,order_type,price_snapshot").single();
+      if(error||!saved)return json({error:error?.code==="23505"?"This address already has a pending or active order.":"Could not save this address."},409);
+      await audit("pages_address.saved_for_later","domain_order",saved.id,{domain_name:domain,currency});
+      return json({ok:true,order:saved,message:"Address saved. Pay the first-year fee to provision it."});
+    }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "A verified account email is required." }, 400);
     if (!["NGN", "USD"].includes(currency) || !itemId || domain.length > 253 ||
       !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
@@ -2088,7 +2324,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const { data: saved, error } = await privateDb.from("domain_orders").insert({
       customer_id: userId, order_type: "registration", domain_name: domain, currency,
       registrar_cost_minor: registrarCostMinor, markup_minor: markupMinor, processing_buffer_minor: 0,
-      customer_total_minor: customerMinor, status: "pending_payment", is_test: isTestAccount,
+      customer_total_minor: customerMinor, status: "pending_payment", is_test: false,
       price_snapshot: { item_id: itemId, tld, period: Number(price.period || 1), period_unit: String(price.period_unit || "year"),
         registration_price: customerMajor, renewal_ngn: price.renewal_ngn, renewal_usd: price.renewal_usd,
         saved_for_later: true, currency, source: "Hostinger" }
@@ -2098,12 +2334,66 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     return json({ ok: true, order: saved, message: "Domain saved. You can return to it and continue to payment later." });
   }
 
+  if (action === "delete-customer-domain-order") {
+    const domainOrderId = String(input.domain_order_id || "");
+    if (!domainOrderId) return json({ error: "Saved domain order ID is required." }, 400);
+    const { data: saved, error: lookupError } = await privateDb.from("domain_orders")
+      .select("id,domain_name,status,paystack_reference,order_id,price_snapshot")
+      .eq("id", domainOrderId).eq("customer_id", userId).maybeSingle();
+    if (lookupError || !saved) return json({ error: "Saved domain selection was not found." }, 404);
+    if (saved.status !== "pending_payment" || saved.paystack_reference || saved.order_id ||
+      saved.price_snapshot?.saved_for_later !== true) {
+      return json({ error: "Only unpaid saved domain selections can be deleted." }, 409);
+    }
+    const { error: deleteError } = await privateDb.from("domain_orders").delete()
+      .eq("id", domainOrderId).eq("customer_id", userId).eq("status", "pending_payment");
+    if (deleteError) return json({ error: "Could not delete this saved domain selection." }, 500);
+    await audit("domain.saved_selection_deleted", "domain_order", domainOrderId, { domain_name: saved.domain_name });
+    return json({ ok: true });
+  }
+
   if (action === "list-customer-domain-orders") {
     const { data, error } = await privateDb.from("domain_orders")
-      .select("id,domain_id,order_id,order_type,domain_name,currency,customer_total_minor,status,due_at,created_at,price_snapshot")
+      .select("id,domain_id,order_id,order_type,domain_name,currency,customer_total_minor,status,due_at,created_at,price_snapshot,is_test")
       .eq("customer_id", userId).order("created_at", { ascending: false }).limit(50);
     if (error) return json({ error: "Could not load your saved domain orders." }, 500);
-    return json({ orders: (data || []).map((row: any) => ({ ...row, price_snapshot: { tld: row.price_snapshot?.tld, period: row.price_snapshot?.period, period_unit: row.price_snapshot?.period_unit, saved_for_later: row.price_snapshot?.saved_for_later === true } })) });
+    return json({ orders: (data || []).map((row: any) => ({ ...row, price_snapshot: { tld: row.price_snapshot?.tld, period: row.price_snapshot?.period, period_unit: row.price_snapshot?.period_unit, saved_for_later: row.price_snapshot?.saved_for_later === true, internal_pages_address: row.price_snapshot?.internal_pages_address === true, monthly_renewal_minor: row.price_snapshot?.monthly_renewal_minor, registration_price_minor: row.price_snapshot?.registration_price_minor } })) });
+  }
+
+  if (action === "update-domain-order-currency") {
+    const domainOrderId = String(input.domain_order_id || "");
+    const currency = String(input.currency || "").toUpperCase();
+    if (!domainOrderId || !["NGN", "USD"].includes(currency)) return json({ error: "Choose NGN or USD." }, 400);
+    if (!enabledCurrencies.includes(currency)) return json({ error: "USD payments are not enabled on the DEVPAGES Paystack account yet. You can select USD after the account is activated." }, 409);
+    const { data: saved, error: lookupError } = await privateDb.from("domain_orders").select("*")
+      .eq("id", domainOrderId).eq("customer_id", userId).maybeSingle();
+    if (lookupError || !saved || saved.status !== "pending_payment") return json({ error: "This unpaid domain order is unavailable." }, 404);
+    if (saved.currency === currency) return json({ ok: true, currency, amount_minor: saved.customer_total_minor });
+    if (saved.order_id || saved.paystack_payment_id || saved.paystack_reference) return json({ error: "A checkout already exists for this order. Continue that checkout first; currency can be changed after it expires or fails." }, 409);
+    let total = 0, registrarCost = 0, markup = 0, snapshot = { ...(saved.price_snapshot || {}), currency };
+    if (saved.order_type === "pages_address" || saved.price_snapshot?.internal_pages_address === true) {
+      total = currency === "NGN" ? 1600000 : 1000;
+      snapshot = { ...snapshot, registration_price_minor: total, monthly_renewal_minor: currency === "NGN" ? 550000 : 367, currency };
+      registrarCost = total;
+    } else {
+      const { data: catalogRow } = await privateDb.from("platform_settings").select("value").eq("key", "hostinger_domain_catalog").maybeSingle();
+      const itemId = String(saved.price_snapshot?.item_id || "");
+      const tld = String(saved.price_snapshot?.tld || saved.domain_name.split(".").pop() || "");
+      const price = (catalogRow?.value?.items || []).find((item: any) => item.item_id === itemId && item.tld === tld);
+      if (!price) return json({ error: "The current Hostinger price is unavailable. Refresh the domain catalogue before changing currency." }, 409);
+      const major = Number(currency === "NGN" ? price.registration_ngn : price.registration_usd);
+      markup = Math.round((currency === "NGN" ? 5000 : 3) * 100);
+      total = Math.round(major * 100);
+      registrarCost = total - markup;
+      if (!Number.isSafeInteger(total) || registrarCost <= 0) return json({ error: "The current price is unavailable in the selected currency." }, 409);
+      snapshot = { ...snapshot, registration_price: major, renewal_ngn: price.renewal_ngn, renewal_usd: price.renewal_usd, currency };
+    }
+    const { error: updateError } = await privateDb.from("domain_orders").update({
+      currency, registrar_cost_minor: registrarCost, markup_minor: markup, processing_buffer_minor: 0,
+      customer_total_minor: total, price_snapshot: snapshot, updated_at: new Date().toISOString()
+    }).eq("id", saved.id).eq("customer_id", userId).eq("status", "pending_payment");
+    if (updateError) return json({ error: "Could not update the saved order currency." }, 500);
+    return json({ ok: true, currency, amount_minor: total });
   }
 
   if (action === "create-domain-checkout") {
@@ -2111,6 +2401,45 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const domainOrderId = String(input.domain_order_id || "");
     const { data: domainOrder, error: domainOrderError } = await privateDb.from("domain_orders").select("*")
       .eq("id", domainOrderId).eq("customer_id", userId).maybeSingle();
+    if(domainOrder?.order_type==="pages_address"&&domainOrder.status==="pending_payment"){
+      if(!enabledCurrencies.includes(domainOrder.currency))return json({error:"Paystack is not enabled for "+domainOrder.currency+"."},409);
+      const {data:controls}=await privateDb.from("platform_settings").select("value").eq("key","domain_sales_controls").maybeSingle();
+      if(controls?.value?.internal_enabled!==true)return json({error:".pages.dev address sales are temporarily unavailable."},403);
+      if(domainOrder.order_id){
+         const {data:old}=await privateDb.from("payments").select("id,order_id,status,checkout_url,provider_reference,provider,is_test,amount_minor,currency").eq("id",domainOrder.paystack_payment_id).maybeSingle();
+         if(old?.status==="pending"&&old.checkout_url){
+           try{
+             const previous=await paystackRequest("/transaction/verify/"+encodeURIComponent(old.provider_reference||""),{},old.is_test===true);
+             if(previous.status==="success"&&Number(previous.amount)===Number(old.amount_minor)&&previous.currency===old.currency){
+               return json({ok:true,already_paid:true,reference:old.provider_reference,message:"This payment was already completed. We are verifying it now."});
+             }
+             if(previous.status!=="failed"&&previous.status!=="abandoned"){
+               return json({ok:true,domain_order_id:domainOrder.id,authorization_url:old.checkout_url,resumed:true});
+             }
+             await privateDb.from("payments").update({status:"failed"}).eq("id",old.id);
+             await privateDb.from("orders").update({status:"failed"}).eq("id",old.order_id);
+             await privateDb.from("domain_orders").update({order_id:null,paystack_reference:null,paystack_payment_id:null,updated_at:new Date().toISOString()}).eq("id",domainOrder.id);
+           }catch(error){
+             return json({error:"We could not confirm the previous checkout status. Please wait a moment and retry. "+(error instanceof Error?error.message:"")},502);
+           }
+         }else if(old?.status==="succeeded"){
+           return json({ok:true,already_paid:true,reference:old.provider_reference,message:"Payment is already verified. Refresh your domain orders."});
+         }else if(old){
+           await privateDb.from("domain_orders").update({order_id:null,paystack_reference:null,paystack_payment_id:null,updated_at:new Date().toISOString()}).eq("id",domainOrder.id);
+         }
+       }
+      const num="DVP-PAGES-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
+      const {data:order,error:oe}=await privateDb.from("orders").insert({customer_id:userId,order_number:num,currency:domainOrder.currency,subtotal_minor:domainOrder.customer_total_minor,total_minor:domainOrder.customer_total_minor,status:"pending",is_test: false}).select("id").single();
+      if(oe||!order)return json({error:"Could not create the address payment order."},500);
+      const {error:ie}=await privateDb.from("order_items").insert({order_id:order.id,description_snapshot:"DEVPAGES first-year address · "+domainOrder.domain_name,quantity:1,unit_amount_minor:domainOrder.customer_total_minor,total_amount_minor:domainOrder.customer_total_minor,price_snapshot:domainOrder.price_snapshot});
+      if(ie){await privateDb.from("orders").delete().eq("id",order.id);return json({error:"Could not save the address order price."},500);}
+      const ref="DVPADDR"+crypto.randomUUID().replaceAll("-","").slice(0,25).toUpperCase();
+      const {data:payment,error:pe}=await privateDb.from("payments").insert({order_id:order.id,provider: "paystack",provider_reference:ref,idempotency_key:crypto.randomUUID(),currency:domainOrder.currency,amount_minor:domainOrder.customer_total_minor,status:"initialized",is_test: false}).select("id").single();
+      if(pe||!payment)return json({error:"Could not create the address payment record."},500);
+      await privateDb.from("domain_orders").update({order_id:order.id,paystack_reference:ref,paystack_payment_id:payment.id,updated_at:new Date().toISOString()}).eq("id",domainOrder.id);
+      try{const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpagesdomain.pages.dev").replace(/\/$/,"");const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({email,amount:domainOrder.customer_total_minor,currency:domainOrder.currency,reference:ref,callback_url:appUrl+"/billing/return",metadata:{platform:"DEVPAGES",order_id:order.id,domain_order_id:domainOrder.id,domain:domainOrder.domain_name,order_type:"pages_address"}})});await privateDb.from("payments").update({checkout_url:checkout.authorization_url,access_code:checkout.access_code,status:"pending"}).eq("id",payment.id);return json({ok:true,order_id:order.id,domain_order_id:domainOrder.id,reference:ref,authorization_url:checkout.authorization_url,currency:domainOrder.currency,amount_minor:domainOrder.customer_total_minor});}
+      catch(e){await privateDb.from("payments").update({status:"failed"}).eq("id",payment.id);await privateDb.from("orders").update({status:"failed"}).eq("id",order.id);await privateDb.from("domain_orders").update({order_id:null,paystack_reference:null,paystack_payment_id:null,status:"pending_payment"}).eq("id",domainOrder.id);return json({error:e instanceof Error?e.message:"Could not initialize address checkout."},502);}
+    }
     if (domainOrderError || !domainOrder || domainOrder.order_type !== "registration" || domainOrder.status !== "pending_payment") {
       return json({ error: "This saved domain order is unavailable or already being paid." }, 404);
     }
@@ -2149,7 +2478,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const { data: order, error: orderError } = await privateDb.from("orders").insert({
       customer_id: userId, order_number: orderNumber, currency: domainOrder.currency,
       subtotal_minor: domainOrder.customer_total_minor, total_minor: domainOrder.customer_total_minor,
-      status: "pending", is_test: isTestAccount
+      status: "pending", is_test: false
     }).select("id,order_number").single();
     if (orderError || !order) return json({ error: "Could not create the domain payment order." }, 500);
     const { error: itemError } = await privateDb.from("order_items").insert({
@@ -2160,9 +2489,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (itemError) { await privateDb.from("orders").delete().eq("id", order.id); return json({ error: "Could not save the domain order price." }, 500); }
     const reference = "DVPDOM" + crypto.randomUUID().replaceAll("-", "").slice(0, 26).toUpperCase();
     const { data: payment, error: paymentError } = await privateDb.from("payments").insert({
-      order_id: order.id, provider: isTestAccount ? "test" : "paystack", provider_reference: reference,
+      order_id: order.id, provider: "paystack", provider_reference: reference,
       idempotency_key: crypto.randomUUID(), currency: domainOrder.currency, amount_minor: domainOrder.customer_total_minor,
-      status: "initialized", is_test: isTestAccount
+      status: "initialized", is_test: false
     }).select("id").single();
     if (paymentError || !payment) { await privateDb.from("orders").delete().eq("id", order.id); return json({ error: "Could not create the domain payment record." }, 500); }
     await privateDb.from("domain_orders").update({
@@ -2189,6 +2518,60 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       await privateDb.from("domain_orders").update({ order_id: null, paystack_reference: null, paystack_payment_id: null, status: "pending_payment" }).eq("id", domainOrder.id);
       return json({ error: error instanceof Error ? error.message : "Could not initialize domain checkout." }, 502);
     }
+  }
+
+  if (action === "create-pages-address-renewal-checkout") {
+    if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:"A verified account email is required."},400);
+    const domainId=String(input.domain_id||"");
+    const {data:domain,error:domainError}=await privateDb.from("external_domains").select("*").eq("id",domainId).eq("owner_id",userId).eq("registrar","cloudflare").maybeSingle();
+    if(domainError||!domain||!String(domain.domain_name||"").endsWith(".pages.dev"))return json({error:"Active DEVPAGES address not found."},404);
+    if(!enabledCurrencies.includes(domain.purchase_currency||"NGN"))return json({error:"Paystack is not enabled for this currency."},409);
+    const currency=String(domain.purchase_currency||"NGN"),amount=Number(domain.customer_price_minor||(currency==="NGN"?550000:367));
+    if(!Number.isSafeInteger(amount)||amount<=0)return json({error:"Monthly renewal price is not configured."},409);
+    const {data:existingRenewal,error:existingRenewalError}=await privateDb.from("domain_orders")
+      .select("id,order_id,paystack_payment_id,paystack_reference")
+      .eq("customer_id",userId).eq("domain_id",domain.id).eq("order_type","renewal").eq("status","renewal_pending")
+      .order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if(existingRenewalError)return json({error:"Could not check for an existing renewal checkout."},500);
+    if(existingRenewal?.paystack_payment_id){
+      const {data:existingPayment}=await privateDb.from("payments")
+        .select("id,status,provider_reference,checkout_url,amount_minor,currency,is_test")
+        .eq("id",existingRenewal.paystack_payment_id).maybeSingle();
+      if(existingPayment?.status==="pending"&&existingPayment.checkout_url){
+        return json({ok:true,authorization_url:existingPayment.checkout_url,domain_order_id:existingRenewal.id,resumed:true});
+      }
+      if(existingPayment?.status==="succeeded"){
+        return json({ok:true,already_paid:true,reference:existingPayment.provider_reference,domain_order_id:existingRenewal.id});
+      }
+      if(existingPayment?.status==="initialized"&&existingPayment.provider_reference&&existingRenewal.order_id){
+        try{
+          const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpagesdomain.pages.dev").replace(/\/$/,"");
+          const resumed=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({
+            email,amount:Number(existingPayment.amount_minor),currency:existingPayment.currency,
+            reference:existingPayment.provider_reference,callback_url:appUrl+"/billing/return",
+            metadata:{platform:"DEVPAGES",order_id:existingRenewal.order_id,domain_order_id:existingRenewal.id,domain:domain.domain_name,order_type:"pages_address_renewal"}
+          })});
+          await privateDb.from("payments").update({checkout_url:resumed.authorization_url,access_code:resumed.access_code,status:"pending"}).eq("id",existingPayment.id);
+          return json({ok:true,authorization_url:resumed.authorization_url,domain_order_id:existingRenewal.id,resumed:true});
+        }catch(error){
+          return json({error:error instanceof Error?error.message:"Could not resume the existing renewal checkout."},502);
+        }
+      }
+      return json({error:"A renewal payment is already being processed. Refresh your domains before starting another checkout."},409);
+    }
+    const orderNumber="DVP-RENEW-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
+    const {data:order,error:oe}=await privateDb.from("orders").insert({customer_id:userId,order_number:orderNumber,currency,subtotal_minor:amount,total_minor:amount,status:"pending",is_test: false}).select("id").single();
+    if(oe||!order)return json({error:"Could not create the renewal order."},500);
+    const {data:domainOrder,error:de}=await privateDb.from("domain_orders").insert({customer_id:userId,domain_id:domain.id,order_type:"renewal",domain_name:domain.domain_name,currency,registrar_cost_minor:amount,markup_minor:0,processing_buffer_minor:0,customer_total_minor:amount,status:"renewal_pending",is_test: false,order_id:order.id,price_snapshot:{internal_pages_address:true,period:1,period_unit:"month",monthly_renewal_minor:amount,currency}}).select("id").single();
+    if(de||!domainOrder){await privateDb.from("orders").delete().eq("id",order.id);return json({error:"Could not create the renewal record."},500);}
+    const {error:ie}=await privateDb.from("order_items").insert({order_id:order.id,description_snapshot:"DEVPAGES monthly renewal · "+domain.domain_name,quantity:1,unit_amount_minor:amount,total_amount_minor:amount,price_snapshot:{period:1,period_unit:"month"}});
+    if(ie)return json({error:"Could not save the renewal price."},500);
+    const reference="DVPRENEW"+crypto.randomUUID().replaceAll("-","").slice(0,24).toUpperCase();
+    const {data:payment,error:pe}=await privateDb.from("payments").insert({order_id:order.id,provider: "paystack",provider_reference:reference,idempotency_key:crypto.randomUUID(),currency,amount_minor:amount,status:"initialized",is_test: false}).select("id").single();
+    if(pe||!payment)return json({error:"Could not create the renewal payment."},500);
+    await privateDb.from("domain_orders").update({paystack_reference:reference,paystack_payment_id:payment.id}).eq("id",domainOrder.id);
+    try{const appUrl=(Deno.env.get("DEVPAGES_APP_URL")||"https://devpagesdomain.pages.dev").replace(/\/$/,"");const checkout=await paystackRequest("/transaction/initialize",{method:"POST",body:JSON.stringify({email,amount,currency,reference,callback_url:appUrl+"/billing/return",metadata:{platform:"DEVPAGES",order_id:order.id,domain_order_id:domainOrder.id,domain:domain.domain_name,order_type:"pages_address_renewal"}})});await privateDb.from("payments").update({checkout_url:checkout.authorization_url,access_code:checkout.access_code,status:"pending"}).eq("id",payment.id);return json({ok:true,authorization_url:checkout.authorization_url,domain_order_id:domainOrder.id,amount_minor:amount,currency});}
+    catch(e){await privateDb.from("payments").update({status:"failed"}).eq("id",payment.id);await privateDb.from("orders").update({status:"failed"}).eq("id",order.id);await privateDb.from("domain_orders").update({status:"payment_failed"}).eq("id",domainOrder.id);return json({error:e instanceof Error?e.message:"Could not initialize renewal checkout."},502);}
   }
 
   if (action === "list-customer-domains") {
@@ -2305,6 +2688,67 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (error || !data) return json({ error: error?.message || "Domain not found." }, 400);
     await audit("domain.admin_updated", "external_domain", domainId, { status });
     return json({ ok: true, domain: data });
+  }
+
+  if (action === "set-website-source-type") {
+    const projectId = String(input.project_id || "");
+    const sourceType = String(input.source_type || "");
+    if (!projectId || sourceType !== "zip") return json({ error: "A valid website and ZIP source are required." }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Website project not found or access denied." }, 404);
+    const { error: repositoryError } = await privateDb.from("project_repositories").delete().eq("project_id", projectId);
+    if (repositoryError) return json({ error: "The website deployed, but its previous GitHub source could not be disconnected: " + repositoryError.message }, 500);
+    const { error: updateError } = await db.from("website_projects").update({ source_type: "zip" }).eq("id", projectId).eq("owner_id", userId);
+    if (updateError) return json({ error: "The website deployed, but its source type could not be updated." }, 500);
+    await audit("website.source_replaced", "website_project", projectId, { source_type: "zip" });
+    return json({ ok: true });
+  }
+
+  if (action === "delete-website-project") {
+    const projectId = String(input.project_id || "");
+    if (!projectId) return json({ error: "Website project ID is required." }, 400);
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id,slug,cloudflare_project_id").eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Website project not found or access denied." }, 404);
+    const { data: subscriptions, error: subscriptionError } = await privateDb.from("hosting_subscriptions")
+      .select("id,status").eq("project_id", projectId).limit(1);
+    if (subscriptionError) return json({ error: "Could not verify this website's hosting records." }, 500);
+    if (subscriptions?.length) return json({ error: "This website has a hosting subscription attached. Cancel or transfer that subscription before deleting the website." }, 409);
+    const { data: agreements, error: agreementError } = await privateDb.from("developer_agreements")
+      .select("id,status").eq("project_id", projectId).limit(1);
+    if (agreementError) return json({ error: "Could not verify this website's developer agreements." }, 500);
+    if (agreements?.length) return json({ error: "This website is linked to a developer agreement. Resolve or transfer that agreement before deleting the website." }, 409);
+    const { data: uploads, error: uploadsError } = await privateDb.from("website_uploads")
+      .select("storage_path").eq("project_id", projectId);
+    if (uploadsError) return json({ error: "Could not prepare website source cleanup." }, 500);
+    const { data: assignment, error: assignmentError } = await privateDb.from("devcloud_project_assignments")
+      .select("devcloud_account_id").eq("project_id", projectId).maybeSingle();
+    if (assignmentError) return json({ error: "Could not locate the website's Cloudflare account." }, 500);
+    if (project.cloudflare_project_id || assignment?.devcloud_account_id) {
+      const { accountId, apiToken } = await cloudflareCredentialsForProject(projectId);
+      if (!accountId || !apiToken) return json({ error: "The assigned DevCloud credentials are unavailable. The website was not deleted." }, 503);
+      const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + encodeURIComponent(project.slug), {
+        method: "DELETE", headers: { Authorization: "Bearer " + apiToken }
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok && response.status !== 404 || payload?.success === false && response.status !== 404) {
+        const detail = (payload?.errors || []).map((item: any) => item.message).join("; ");
+        return json({ error: "Cloudflare could not delete this Pages project." + (detail ? " " + detail : "") }, 502);
+      }
+    }
+    const { error: deleteError } = await db.from("website_projects").delete().eq("id", projectId).eq("owner_id", userId);
+    if (deleteError) return json({ error: "Cloudflare was updated, but DEVPAGES could not remove the website record: " + deleteError.message }, 500);
+    const paths = (uploads || []).map((item: any) => item.storage_path).filter(Boolean);
+    if (paths.length) {
+      const { error: storageCleanupError } = await db.storage.from("website-source-archives").remove(paths);
+      if (storageCleanupError) {
+        await audit("website.deleted_storage_cleanup_pending", "website_project", projectId, { files: paths.length });
+        return json({ ok: true, cleanup_pending: true, message: "Website deleted. Some private source archives still need cleanup." });
+      }
+    }
+    await audit("website.deleted", "website_project", projectId, { slug: project.slug, preserved_domain_and_payments: true });
+    return json({ ok: true, preserved_domain_and_payments: true });
   }
 
   if (action === "prepare-redeployment") {
