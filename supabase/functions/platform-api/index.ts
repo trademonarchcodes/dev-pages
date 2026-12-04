@@ -45,10 +45,27 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
     // metadata files or directory entries were added by the ZIP utility.
     if (stripRootFolder && output.length && !output.some((file) => file.path.toLowerCase() === "index.html")) {
       const indexes = output.filter((file) => file.path.toLowerCase().endsWith("/index.html"));
-      if (indexes.length === 1) {
+      if (indexes.length) {
+        // Prefer a built website folder (dist/build/public/out/site) over source
+        // folders, then the shallowest remaining index.html path.
+        const preferred = ["dist", "build", "public", "out", "site"];
+        indexes.sort((a, b) => {
+          const aFolder = a.path.slice(0, -"/index.html".length).split("/").pop()?.toLowerCase() || "";
+          const bFolder = b.path.slice(0, -"/index.html".length).split("/").pop()?.toLowerCase() || "";
+          const aRank = preferred.indexOf(aFolder);
+          const bRank = preferred.indexOf(bFolder);
+          const aPriority = aRank < 0 ? preferred.length : aRank;
+          const bPriority = bRank < 0 ? preferred.length : bRank;
+          if (aPriority !== bPriority) return aPriority - bPriority;
+          return a.path.split("/").length - b.path.split("/").length;
+        });
         const prefix = indexes[0].path.slice(0, -("index.html".length));
-        if (output.every((file) => file.path.startsWith(prefix))) {
-          for (const file of output) file.path = file.path.slice(prefix.length);
+        const websiteFiles = output.filter((file) => file.path.startsWith(prefix));
+        if (websiteFiles.length) {
+          output.splice(0, output.length, ...websiteFiles.map((file) => ({
+            path: file.path.slice(prefix.length),
+            bytes: file.bytes
+          })));
         }
       }
     }
