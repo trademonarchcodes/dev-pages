@@ -515,3 +515,31 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 
 .csv-import-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 22px}.csv-file-label{position:relative;overflow:hidden;cursor:pointer;display:inline-flex;align-items:center}.csv-file-label input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.csv-import-actions button:disabled{opacity:.48;cursor:not-allowed}
 .lead-category-manager .project-actions input{min-height:44px}
+
+
+/* Polished business lead cards and circular quick actions */
+.lead-category-group{padding:17px;background:linear-gradient(145deg,#0d1b2b,#091522);border-color:#284661;box-shadow:0 12px 28px #0002}
+.lead-category-group>header h4{font-size:14px;letter-spacing:-.02em}
+.lead-business-card{display:grid;gap:11px;min-width:0;margin:10px 0;padding:16px;border:1px solid #2b4966;border-radius:13px;background:linear-gradient(145deg,#11243a,#0a1726);box-shadow:0 8px 20px #0002;transition:border-color .18s,transform .18s}
+.lead-business-card:hover{border-color:#438ac0;transform:translateY(-1px)}
+.lead-business-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
+.lead-business-heading>b{min-width:0;color:#f2f7ff;font-size:16px;font-weight:750;line-height:1.35;letter-spacing:-.025em;overflow-wrap:anywhere}
+.lead-business-heading>span{flex:none;padding:5px 8px;border:1px solid #36516b;border-radius:20px;background:#142c43;color:#a8c7e3;font:8px 'DM Mono';text-transform:uppercase;letter-spacing:.06em}
+.lead-business-heading>.lead-state-available{border-color:#28674c;background:#103527;color:#79e0a9}
+.lead-business-heading>.lead-state-claimed{border-color:#65502d;background:#302719;color:#e8c17d}
+.lead-card-meta,.lead-card-hint{display:block;color:#8ea7c1;font-size:10px;line-height:1.55;overflow-wrap:anywhere}
+.lead-card-hint{color:#a8c4de}
+.lead-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:1px 0 2px}
+.lead-action{width:39px;height:39px;display:inline-grid;place-items:center;flex:none;border:1px solid #355775;border-radius:50%;background:linear-gradient(145deg,#173753,#10243a);color:#9bd5ff;text-decoration:none;box-shadow:0 4px 12px #0002;transition:transform .18s,border-color .18s,background .18s,color .18s}
+.lead-action:hover{transform:translateY(-2px);border-color:#64bfff;background:#19456a;color:#fff}
+.lead-action svg{width:17px;height:17px;stroke-width:1.9}
+.lead-action.is-whatsapp{border-color:#28734f;background:#103d2b;color:#72e5a6}
+.lead-action.is-whatsapp:hover{border-color:#42d889;background:#145536;color:#b1ffd0}
+.lead-action.is-whatsapp svg{width:19px;height:19px;fill:currentColor;stroke:none}
+.lead-business-card .lead-category-edit{display:flex;align-items:flex-end;gap:9px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #ffffff12}
+.lead-business-card .lead-category-edit label{flex:1;min-width:150px}
+.lead-business-card .lead-category-edit input{width:100%;min-width:0}
+.lead-business-card>select,.lead-followup select{width:100%;max-width:260px}
+.lead-followup{display:grid;gap:6px;color:#a9c1d8;font-size:10px}
+.lead-business-card>.button{justify-self:start}
+@media(max-width:650px){.lead-category-group{padding:13px}.lead-business-card{padding:14px}.lead-business-heading>b{font-size:15px}.lead-action{width:38px;height:38px}.lead-business-card .lead-category-edit{align-items:stretch;flex-direction:column}.lead-business-card .lead-category-edit .button{width:100%}}
