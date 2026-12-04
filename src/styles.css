@@ -236,3 +236,5 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 .deployment-console>footer a{font-size:10px;color:#79c7ff;text-decoration:none}
 .deployment-console>footer button{margin-left:auto}
 @media(max-width:700px){.deployment-console{padding:13px}.deployment-console>header{flex-direction:column}.deployment-meta,.deployment-source{grid-template-columns:repeat(2,minmax(0,1fr))}.deployment-console>footer button{margin-left:0}}
+
+.history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.empty-deployments{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px;border:1px solid var(--line,#263449);border-radius:12px}.empty-deployments p{margin:0}.empty-deployments button,.history-heading button{white-space:nowrap}
