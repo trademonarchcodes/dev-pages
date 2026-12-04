@@ -566,3 +566,6 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 .lead-workspace-tab.active span{background:rgba(48,126,255,.25);color:#9fc5ff}
 .lead-empty-state{padding:28px 18px;border:1px dashed var(--line,#263449);border-radius:14px;color:var(--muted,#9aa9bd);text-align:center;background:rgba(9,16,29,.35)}
 @media(max-width:560px){.lead-workspace-tabs{align-items:stretch}.lead-workspace-tab{flex:1;justify-content:center;padding:10px 9px;font-size:13px}.lead-workspace-tabs>.button{width:100%}}
+
+.csv-category-picker{display:grid;gap:8px;max-width:420px;margin:12px 0 16px;color:#c7d9eb;font-size:13px;font-weight:650}.csv-category-picker select{width:100%;min-height:46px;padding:10px 13px;border:1px solid rgba(91,166,220,.38);border-radius:11px;background:#0b1b2c;color:#f1f7ff;font:inherit;outline:none}.csv-category-picker select:focus{border-color:#43b8ff;box-shadow:0 0 0 3px rgba(67,184,255,.13)}
+
