@@ -503,3 +503,5 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 }
 
 .side>button{position:relative;min-width:0}.side>button>span{min-width:0;flex:1}.nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border:1px solid #287ecb80;border-radius:999px;background:#102d4b;color:#8fd5ff;font:10px 'DM Mono';font-style:normal;line-height:1;flex:0 0 auto}.side>button.active .nav-count{background:#1765a8;border-color:#54b7ff;color:#fff}.notification-trigger{position:relative}.notification-trigger i{font-style:normal}
+
+.side>button .nav-alert{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border:1px solid #f0a34a99;border-radius:999px;background:#633b18;color:#ffd39a;font:10px "DM Mono";font-style:normal;line-height:1;flex:0 0 auto;box-shadow:0 0 12px #f0a34a22}.side>button.active .nav-alert{background:#9a5a1c;border-color:#ffc477;color:#fff}
