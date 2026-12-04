@@ -2542,6 +2542,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const domainId=String(input.domain_id||"");
     const {data:domain,error:domainError}=await privateDb.from("external_domains").select("*").eq("id",domainId).eq("owner_id",userId).eq("registrar","cloudflare").maybeSingle();
     if(domainError||!domain||!String(domain.domain_name||"").endsWith(".pages.dev"))return json({error:"Active DEVPAGES address not found."},404);
+    const expiryTime=domain.expires_at?new Date(domain.expires_at).getTime():NaN;
+    if(!Number.isFinite(expiryTime))return json({error:"This address does not have a recorded expiry date. Contact support before paying."},409);
+    if(expiryTime>Date.now())return json({error:"Renewal becomes available when this address reaches its expiry date."},409);
     if(!enabledCurrencies.includes(domain.purchase_currency||"NGN"))return json({error:"Paystack is not enabled for this currency."},409);
     const currency=String(domain.purchase_currency||"NGN"),amount=Number(domain.customer_price_minor||(currency==="NGN"?550000:367));
     if(!Number.isSafeInteger(amount)||amount<=0)return json({error:"Monthly renewal price is not configured."},409);
