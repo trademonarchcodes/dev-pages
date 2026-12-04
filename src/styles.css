@@ -511,3 +511,7 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 
 .lead-category-manager{display:grid;gap:14px;padding:18px;margin:18px 0;border:1px solid rgba(71,190,255,.22);border-radius:16px;background:linear-gradient(135deg,rgba(24,73,112,.18),rgba(8,17,31,.52))}
 .lead-category-manager h3{margin:0 0 6px}.lead-category-manager p{margin:0;color:var(--muted,#9aabc0);font-size:.9rem;line-height:1.55}.lead-category-manager .project-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.lead-category-manager .project-actions input{flex:1;min-width:190px}.lead-category-chips{display:flex;gap:7px;flex-wrap:wrap}.lead-category-chips span{font-size:.76rem;padding:6px 10px;border:1px solid rgba(110,170,220,.2);border-radius:999px;color:#c6d9ec;background:rgba(16,39,62,.5)}
+
+
+.csv-import-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 22px}.csv-file-label{position:relative;overflow:hidden;cursor:pointer;display:inline-flex;align-items:center}.csv-file-label input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.csv-import-actions button:disabled{opacity:.48;cursor:not-allowed}
+.lead-category-manager .project-actions input{min-height:44px}
