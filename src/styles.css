@@ -240,3 +240,96 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 .history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.empty-deployments{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px;border:1px solid var(--line,#263449);border-radius:12px}.empty-deployments p{margin:0}.empty-deployments button,.history-heading button{white-space:nowrap}
 
 .payment-status{display:inline-flex;align-self:flex-start;width:max-content;max-width:100%;padding:5px 10px;border:1px solid #334155;border-radius:999px;color:#cbd5e1;font-size:12px;text-transform:capitalize}.payment-status.status-succeeded{border-color:#166534;color:#86efac}.payment-status.status-pending,.payment-status.status-initialized{border-color:#854d0e;color:#fcd34d}.payment-status.status-failed{border-color:#991b1b;color:#fca5a5}
+
+
+/* Unified premium workspace polish across Admin, Customer and Developer Partner tabs */
+.dashboard{background:radial-gradient(ellipse at 88% 0%,rgba(21,111,210,.09),transparent 34%),#080e18}
+.dashboard .side{background:linear-gradient(180deg,#0b1523 0%,#080f1b 100%);border-right:1px solid rgba(100,160,220,.16);padding:22px 15px}
+.dashboard .side-brand{padding:3px 5px 18px;border-bottom:1px solid rgba(148,185,225,.12)}
+.dashboard .side>p{color:#69baff;font-size:9px;letter-spacing:.16em}
+.dashboard .side label{font-size:9px;letter-spacing:.14em;color:#647d9b}
+.dashboard .side>button{min-height:42px;padding:11px 12px;border:1px solid transparent;border-radius:10px;transition:background .2s,border-color .2s,color .2s,transform .2s}
+.dashboard .side>button svg{width:17px;height:17px;flex:0 0 auto}
+.dashboard .side>button.active{background:linear-gradient(100deg,rgba(28,116,216,.22),rgba(20,55,91,.25));border-color:rgba(76,166,255,.2);color:#8bd0ff;box-shadow:inset 3px 0 #36a5ff}
+.dashboard .side>button:hover{background:rgba(37,112,190,.13);border-color:rgba(89,164,235,.16);transform:translateX(2px)}
+.dashboard .side>button:last-child{margin-top:auto;border-top:1px solid rgba(148,185,225,.12);border-radius:0;padding-top:17px}
+.dash{max-width:1800px;background:transparent}
+.dash>header{position:sticky;top:0;z-index:4;margin:-35px calc(clamp(18px,4vw,55px)*-1) 25px;padding:20px clamp(18px,4vw,55px);background:rgba(8,15,26,.88);backdrop-filter:blur(18px);border-bottom:1px solid rgba(115,165,220,.16);box-shadow:0 12px 35px rgba(0,0,0,.12)}
+.dash>header h1{font-size:clamp(22px,2.2vw,29px);letter-spacing:-.04em}
+.dash>header>span{padding:8px 11px;border:1px solid rgba(67,190,145,.2);border-radius:999px;background:rgba(22,163,110,.08);color:#69d8ae}
+.dash>header>span:first-letter{color:#55dfa9}
+.dash>header button:not(.button){width:40px;height:40px;border:1px solid rgba(100,160,220,.18);border-radius:10px;background:#0d1a2a;color:#8acbff}
+.welcome{padding:22px 24px;margin:25px 0 18px;border:1px solid rgba(83,151,220,.18);border-radius:17px;background:radial-gradient(ellipse at 0% 0%,rgba(30,111,205,.17),transparent 52%),linear-gradient(135deg,rgba(17,31,50,.96),rgba(10,19,32,.92));box-shadow:0 18px 45px rgba(0,0,0,.14)}
+.welcome h2{font-size:clamp(18px,2vw,23px);letter-spacing:-.035em}
+.welcome p{max-width:720px;line-height:1.7}
+.stats article,.dashgrid article,.module{border-radius:15px;border-color:rgba(111,161,213,.16);background:linear-gradient(145deg,rgba(18,32,51,.96),rgba(11,21,35,.96));box-shadow:0 12px 30px rgba(0,0,0,.12);transition:transform .2s,border-color .2s,box-shadow .2s}
+.stats article:hover,.dashgrid article:hover{transform:translateY(-2px);border-color:rgba(74,164,255,.32);box-shadow:0 18px 36px rgba(0,0,0,.2)}
+.stats article{min-height:112px;padding:19px;border-radius:14px}
+.stats small{font:10px 'DM Mono';letter-spacing:.06em;text-transform:uppercase;color:#91a9c5}
+.stats strong{font-size:clamp(22px,2vw,28px);letter-spacing:-.04em;color:#f2f7ff}
+.stats svg{width:20px;height:20px;color:#65bdff;opacity:.9}
+.dashgrid{gap:16px;margin-top:18px}
+.dashgrid article{padding:21px}
+.dashgrid h3,.dash>article h3,.dash>section h3{font-size:15px;letter-spacing:-.015em;color:#eaf4ff}
+.dashgrid article>button:not(.button){border-radius:10px;padding:13px 14px;background:rgba(7,17,30,.72);border-color:rgba(102,157,213,.15);transition:all .18s}
+.dashgrid article>button:not(.button):hover{background:rgba(24,86,145,.22);border-color:rgba(84,170,245,.32);color:#d8efff;transform:translateX(2px)}
+.dash .button{border-radius:10px;box-shadow:0 8px 22px rgba(18,112,225,.16);transition:transform .18s,filter .18s,box-shadow .18s}
+.dash .button:hover{filter:brightness(1.1);transform:translateY(-1px);box-shadow:0 11px 25px rgba(18,112,225,.24)}
+.dash .button.ghost{box-shadow:none;background:rgba(10,23,39,.65)}
+.dash>article,.dash>section:not(.notification-panel){margin:16px 0;padding:21px;border:1px solid rgba(105,158,214,.17);border-radius:15px;background:linear-gradient(145deg,rgba(16,29,47,.94),rgba(10,19,32,.96));box-shadow:0 14px 35px rgba(0,0,0,.12)}
+.dash>article>p,.dash>section>p{color:#9aadc5;line-height:1.7;font-size:12px}
+.dash .domain-row,.dash .history-item,.dash .project-entry,.dash .workflow,.dash .plan-grid .domain-row{border-color:rgba(105,158,214,.18);border-radius:12px;background:linear-gradient(135deg,rgba(8,20,34,.94),rgba(12,25,42,.88))}
+.dash .domain-row{padding:16px;margin:11px 0;gap:9px}
+.dash .domain-row>b{font-size:13px}
+.dash .domain-row small{line-height:1.6}
+.dash .history-item{padding:14px;margin:8px 0;border:1px solid rgba(105,158,214,.13)}
+.dash .project{padding:14px 2px;border-color:rgba(118,164,210,.13)}
+.dash .project em{padding:5px 8px;border-radius:999px;background:rgba(50,125,190,.12);color:#91ceff}
+.dash input,.dash select,.dash textarea,.dash>article input,.dash>article select,.dash>article textarea{max-width:100%;border:1px solid rgba(111,164,219,.24);border-radius:9px;background:#091626;color:#edf6ff;padding:11px 13px;outline:none;transition:border-color .18s,box-shadow .18s}
+.dash input:focus,.dash select:focus,.dash textarea:focus,.dash>article input:focus,.dash>article select:focus,.dash>article textarea:focus{border-color:#389cf0;box-shadow:0 0 0 3px rgba(56,156,240,.12)}
+.dash input::placeholder,.dash textarea::placeholder{color:#7187a2}
+.dash label{color:#a8bdd5;font-size:11px}
+.dash table{width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;border:1px solid rgba(105,158,214,.16);border-radius:11px;background:rgba(7,17,29,.52);font-size:11px}
+.dash th{background:rgba(30,75,119,.25);color:#9ccfff;font:10px 'DM Mono';letter-spacing:.04em;text-align:left}
+.dash td,.dash th{padding:12px 13px;border-bottom:1px solid rgba(119,162,204,.12);vertical-align:middle}
+.dash tr:last-child td{border-bottom:0}
+.dash a{color:#77c4ff}
+.dash details{border:1px solid rgba(105,158,214,.15);border-radius:10px;padding:12px 14px;background:rgba(7,18,31,.55)}
+.dash summary{color:#9bcfff;cursor:pointer}
+.dash pre{max-width:100%;overflow:auto;border:1px solid rgba(105,158,214,.15);border-radius:10px;background:#07111e;padding:13px;color:#b9d4ee}
+.dash .notice{border-radius:11px;padding:13px 16px}
+.dash .notification-panel{border:1px solid rgba(105,158,214,.2);border-radius:14px;background:#0c1929;box-shadow:0 18px 45px rgba(0,0,0,.3)}
+.dash .notification-panel article{padding:13px;border-bottom:1px solid rgba(105,158,214,.12)}
+.dash .notification-unread{background:rgba(37,113,188,.1)}
+.dash .empty-deployments,.dash .notification-empty{padding:22px;border:1px dashed rgba(112,164,216,.24);border-radius:12px;color:#91a8c3;text-align:center}
+.dash .module{max-width:none}
+.dash .shade .modal{border-radius:17px;box-shadow:0 30px 100px rgba(0,0,0,.55)}
+.dash .sidebar-toggle{border:1px solid rgba(105,158,214,.2);border-radius:8px;background:#0c1b2d;color:#83c8ff}
+@media(max-width:900px){
+ .dash{padding:25px 22px}
+ .dash>header{margin:-25px -22px 22px;padding:17px 22px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:650px){
+ .dashboard{background:#080e18}
+ .dashboard .side{background:#0a1422}
+ .dashboard .side>button{min-height:38px;border-radius:9px}
+ .dashboard .side>button.active{box-shadow:inset 3px 0 #36a5ff}
+ .dash{padding:17px 12px}
+ .dash>header{margin:-17px -12px 17px;padding:13px 12px;gap:9px}
+ .dash>header h1{font-size:20px;margin:5px 0}
+ .dash>header small{font-size:9px}
+ .welcome{padding:17px;margin:16px 0;display:flex;flex-direction:column;align-items:stretch}
+ .welcome p{font-size:11px;margin-bottom:4px}
+ .welcome>.button{width:max-content;max-width:100%}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .stats article{padding:14px;min-height:98px}
+ .stats strong{font-size:21px;margin-top:13px}
+ .stats svg{right:12px;top:13px;width:17px;height:17px}
+ .dashgrid{grid-template-columns:1fr;gap:11px}
+ .dashgrid article,.dash>article,.dash>section:not(.notification-panel){padding:15px;border-radius:13px}
+ .dash .domain-row{padding:13px}
+ .dash table{display:block;overflow-x:auto;white-space:nowrap}
+ .dash td,.dash th{padding:10px}
+ .dash .button{min-height:39px}
+}
