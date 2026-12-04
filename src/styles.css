@@ -203,3 +203,36 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 
 .domain-results{display:grid;gap:8px;margin:14px 0}.domain-result{grid-template-columns:minmax(0,1fr) auto auto;align-items:center;padding:11px 13px}.domain-result>div{min-width:0}.domain-result>div>b{display:block;overflow-wrap:anywhere}.domain-result>div>small{margin-top:4px}.domain-result .available{color:#6fe0b1}.domain-result .unavailable{color:#ff9a9a}.domain-result.selected{border-color:#258fff;background:#0c2038}.domain-result button{padding:8px 12px;font-size:10px}.domain-selection{display:grid;gap:9px;padding:15px;background:#0b1726;border:1px solid #2e5a83;border-radius:8px;margin:10px 0}.domain-selection h3{margin:0}.domain-selection>b{color:#75c7ff}.domain-selection p{margin:0;color:#91a6bf;font-size:12px;line-height:1.6}.domain-countdown{height:9px;background:#1b2b40;border-radius:20px;overflow:hidden}.domain-countdown-fill{height:100%;background:linear-gradient(90deg,#126de5,#39b9ff);border-radius:20px;transition:width .3s}
 .renewal-options{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.renewal-options>small{width:100%;color:#91a6bf;font-size:10px}.renewal-options button{width:auto!important}
+
+/* Deployment inspector: build stages, timestamps and raw Cloudflare output */
+.deployment-console{margin-top:18px;padding:18px;border:1px solid #2a5278;border-radius:12px;background:#071321;display:grid;gap:15px;min-width:0}
+.deployment-console>header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.deployment-console>header small{font:10px 'DM Mono';letter-spacing:.12em;color:#6bbdff}
+.deployment-console>header h4{font-size:17px;margin:6px 0}
+.deployment-console>header p{font-size:11px;color:#91a7c0;margin:0;overflow-wrap:anywhere}
+.deployment-console button{border:1px solid #315477;background:#10243a;color:#bfe2ff;border-radius:7px;padding:8px 11px;font-size:10px;white-space:nowrap}
+.deployment-meta,.deployment-source{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.deployment-meta>span,.deployment-source>span{padding:10px;background:#0c1c2d;border:1px solid #ffffff12;border-radius:7px;min-width:0;overflow-wrap:anywhere;font-size:10px;color:#b7c8da}
+.deployment-meta b,.deployment-source b{display:block;color:#7ea4c9;font:9px 'DM Mono';text-transform:uppercase;margin-bottom:6px}
+.deployment-source code{font-size:10px;color:#81caff}
+.deployment-console h5{font-size:12px;margin:2px 0;color:#dcecff}
+.deployment-stages{display:grid;gap:7px}
+.deployment-stages article{display:flex;align-items:flex-start;gap:11px;padding:11px 12px;border:1px solid #ffffff12;background:#0b1b2b;border-radius:8px}
+.stage-mark{width:23px;height:23px;display:grid;place-items:center;border-radius:50%;background:#25364a;color:#9bb3cb;font-weight:800;flex:none}
+.stage-success .stage-mark{background:#103d32;color:#6ee7b7}
+.stage-active .stage-mark{background:#10385b;color:#7dcaff;animation:devpages-stage-pulse 1.2s infinite}
+.stage-failure .stage-mark{background:#4a1d27;color:#ff9ba8}
+.deployment-stages article>div{display:grid;gap:4px;min-width:0}
+.deployment-stages article b{font-size:11px;text-transform:capitalize}
+.deployment-stages article small{font-size:9px;color:#8fa7c0}
+@keyframes devpages-stage-pulse{50%{opacity:.45}}
+.build-log-head{display:flex;justify-content:space-between;align-items:center}
+.build-log-head small{font:9px 'DM Mono';color:#86a2bf}
+.build-output{max-height:390px;overflow:auto;padding:12px;background:#030a12;border:1px solid #1b344d;border-radius:8px;font:10px/1.7 'DM Mono',monospace;color:#b9cde0}
+.build-output p{margin:0;padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.build-output time{display:inline-block;color:#5f8bb5;margin-right:10px}
+.deployment-error{margin:0;padding:10px;border-radius:7px;background:#351722;color:#ffb6bf;font-size:11px}
+.deployment-console>footer{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.deployment-console>footer a{font-size:10px;color:#79c7ff;text-decoration:none}
+.deployment-console>footer button{margin-left:auto}
+@media(max-width:700px){.deployment-console{padding:13px}.deployment-console>header{flex-direction:column}.deployment-meta,.deployment-source{grid-template-columns:repeat(2,minmax(0,1fr))}.deployment-console>footer button{margin-left:0}}
