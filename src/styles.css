@@ -413,3 +413,91 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 .devcloud-empty-state p{margin:0;color:#849bb5;font-size:11px}
 @media(max-width:900px){.devcloud-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.devcloud-intro{align-items:flex-start;flex-direction:column;padding:18px}.devcloud-intro>.button{width:100%;justify-content:center}.devcloud-summary{gap:8px}.devcloud-summary article{padding:13px}.devcloud-summary article>strong{font-size:23px}.devcloud-register,.devcloud-accounts{padding:15px}.devcloud-form-grid{grid-template-columns:1fr}.devcloud-full{grid-column:auto}.devcloud-section-heading{align-items:flex-start}.devcloud-count{font-size:8px}.devcloud-account-grid{grid-template-columns:1fr}.devcloud-project-columns{grid-template-columns:1fr}.devcloud-project-columns ul{max-height:130px}.devcloud-capacity{align-items:flex-start;flex-direction:column}.devcloud-capacity>b{text-align:left}.devcloud-allocation{align-items:flex-start;flex-direction:column}.devcloud-allocation b{text-align:left}}
+
+
+/* DevCloud management — unified infrastructure overview */
+.devcloud-console{gap:17px}
+.devcloud-overview{padding:22px 24px;border:1px solid #285071;border-radius:17px;background:radial-gradient(ellipse at 88% 0%,#1769a52b,transparent 42%),linear-gradient(135deg,#102238,#091625);box-shadow:0 18px 40px #0003}
+.devcloud-overview-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.devcloud-overview-head>div{min-width:0}.devcloud-overview-head h3{margin:8px 0 5px;color:#f0f7ff;font-size:22px;letter-spacing:-.04em}.devcloud-overview-head p{margin:0;color:#91a9c3;font-size:11px;line-height:1.6}
+.devcloud-overview-head>.button{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.devcloud-overview-grid{display:grid;grid-template-columns:140px minmax(0,1fr);align-items:center;gap:25px;margin:23px 0 17px}
+.devcloud-total-ring{--used:0%;width:126px;height:126px;display:grid;place-items:center;border-radius:50%;background:conic-gradient(#4dbbfa var(--used),#233a50 var(--used));position:relative}
+.devcloud-total-ring:before{content:"";position:absolute;inset:9px;border-radius:50%;background:#0c1b2b;border:1px solid #ffffff12}
+.devcloud-total-ring>div{position:relative;display:grid;justify-items:center;gap:3px}.devcloud-total-ring strong{color:#f3f9ff;font:27px 'DM Mono';letter-spacing:-.07em}.devcloud-total-ring span{color:#80a0bf;font:8px 'DM Mono';letter-spacing:.15em}
+.devcloud-overview-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.devcloud-overview-stats article{min-width:0;padding:15px 13px;border:1px solid #294662;border-radius:11px;background:#081727a8}
+.devcloud-overview-stats article>span{display:block;color:#7e9bb8;font:8px 'DM Mono';letter-spacing:.1em;line-height:1.5}
+.devcloud-overview-stats article>strong{display:block;margin-top:8px;color:#f1f7ff;font-size:25px;letter-spacing:-.05em}
+.devcloud-overview-stats article>strong small{color:#7f9ab6;font-size:12px;font-weight:500}
+.devcloud-capacity-track>div:first-child{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px}
+.devcloud-capacity-track>div:first-child span{color:#82a4c4;font:8px 'DM Mono';letter-spacing:.12em}
+.devcloud-capacity-track>div:first-child b{color:#b5cde3;font-size:9px;font-weight:500}.devcloud-capacity-track>div:first-child i{color:#4f7394;font-style:normal}
+.devcloud-capacity-track .devcloud-meter{height:8px;background:#263d54}
+.devcloud-capacity-track .devcloud-meter i{background:linear-gradient(90deg,#237bcb,#51c4f4)}
+.devcloud-register,.devcloud-accounts{border-color:#29435f;background:linear-gradient(145deg,#0e1c2d,#091522);box-shadow:0 14px 34px #0002}
+.devcloud-register{padding:20px 22px}
+.devcloud-accounts{padding:20px 22px}
+.devcloud-section-heading{margin-bottom:19px}
+.devcloud-section-heading h3{font-size:15px;letter-spacing:-.02em}
+.devcloud-section-heading p{font-size:10px}
+.devcloud-section-heading .devcloud-count{font-size:8px;letter-spacing:.1em}
+.devcloud-form-grid{gap:12px}
+.devcloud-form-grid label{font-size:10px;letter-spacing:.02em}
+.devcloud-form-grid input{padding:12px 13px;border-color:#2a4663;background:#071321;border-radius:9px}
+.devcloud-form-grid input::placeholder{color:#536e89}
+.devcloud-form-grid input:focus{border-color:#45b4f3;box-shadow:0 0 0 3px #2996df1b}
+.devcloud-form-grid label small{font-size:9px;color:#7e96af}
+.devcloud-register-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid #ffffff12}
+.devcloud-register-footer>span{display:flex;align-items:center;gap:7px;color:#82bcae;font-size:9px}
+.devcloud-register-footer>span svg{color:#65d9ad}
+.devcloud-register-footer .devcloud-add{margin:0;padding:11px 15px}
+.devcloud-account-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px}
+.devcloud-account-card{padding:17px;border-color:#2a4968;background:linear-gradient(150deg,#12243a,#0a1726);box-shadow:0 12px 28px #0002}
+.devcloud-card-top{gap:11px}
+.devcloud-account-mark{width:39px;height:39px;border-radius:11px;background:linear-gradient(145deg,#153e60,#10253b);border-color:#3676a6;color:#83d0ff}
+.devcloud-account-title h4{font-size:14px;letter-spacing:-.02em}
+.devcloud-account-title small{margin-top:5px;font-size:8px;letter-spacing:.06em;color:#7896b4}
+.devcloud-status{padding:6px 9px;font-size:7px;letter-spacing:.1em}
+.devcloud-card-usage{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:21px 0 9px}
+.devcloud-card-usage>div:first-child>span,.devcloud-usage-right>span{display:block;color:#819bb6;font:8px 'DM Mono';letter-spacing:.12em}
+.devcloud-card-usage strong{display:block;margin-top:5px;color:#f2f8ff;font-size:27px;letter-spacing:-.05em}
+.devcloud-card-usage strong small{color:#819bb6;font-size:13px;font-weight:500}
+.devcloud-usage-right{text-align:right}.devcloud-usage-right>b{display:block;color:#72dfad;font-size:18px;line-height:1.2}.devcloud-usage-right>span{margin-top:4px;font-size:7px}
+.devcloud-account-card .devcloud-meter{height:6px;background:#263c53}
+.devcloud-inventory{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:17px}
+.devcloud-inventory>section{min-width:0;padding:11px 12px;border:1px solid #29425c;border-radius:10px;background:#081523}
+.devcloud-inventory .devcloud-list-title{display:flex;align-items:center;color:#8eacc9;font-size:7px;letter-spacing:.09em}
+.devcloud-inventory .devcloud-list-title>span{display:flex;align-items:center;gap:6px;min-width:0}
+.devcloud-inventory .devcloud-list-title svg{color:#6abff2;flex:none}
+.devcloud-inventory .devcloud-list-title>b{display:grid;place-items:center;min-width:20px;height:20px;border-radius:6px;background:#15324b;color:#a8d8fa;font:9px 'DM Mono'}
+.devcloud-inventory ul{max-height:180px;margin-top:9px}
+.devcloud-inventory li{gap:4px;padding:9px 0}
+.devcloud-inventory li span{color:#e0effe;font-size:10px;font-weight:600}
+.devcloud-inventory li small{color:#819ab3;font-size:8px;line-height:1.5}
+.devcloud-inventory .devcloud-empty{font-size:9px;line-height:1.6}
+.devcloud-actions{gap:7px;margin-top:14px;padding-top:12px}
+.devcloud-actions button{padding:8px 10px;border-radius:8px;background:#10243a;font-size:9px}
+.devcloud-allocation{margin-top:12px;padding:10px 11px;border:1px solid #28634b55;border-radius:9px;background:#0c2b2455}
+.devcloud-allocation>span{font-size:7px;letter-spacing:.12em}
+.devcloud-allocation>b{font-size:9px}
+.devcloud-allocation b.paused{color:#f0bc78}
+@media(max-width:700px){
+.devcloud-overview{padding:17px;border-radius:14px}
+.devcloud-overview-head{align-items:flex-start;flex-direction:column}
+.devcloud-overview-head>.button{width:100%;justify-content:center}
+.devcloud-overview-grid{grid-template-columns:94px minmax(0,1fr);gap:12px;margin:19px 0 15px}
+.devcloud-total-ring{width:88px;height:88px}
+.devcloud-total-ring:before{inset:7px}
+.devcloud-total-ring strong{font-size:20px}
+.devcloud-overview-stats{grid-template-columns:1fr;gap:6px}
+.devcloud-overview-stats article{padding:9px 10px}
+.devcloud-overview-stats article>span{font-size:7px}
+.devcloud-overview-stats article>strong{margin-top:3px;font-size:18px}
+.devcloud-capacity-track>div:first-child{align-items:flex-start;flex-direction:column;gap:5px}
+.devcloud-register,.devcloud-accounts{padding:15px}
+.devcloud-register-footer{align-items:stretch;flex-direction:column}
+.devcloud-register-footer .devcloud-add{width:100%;justify-content:center}
+.devcloud-inventory{grid-template-columns:1fr}
+.devcloud-account-grid{grid-template-columns:1fr}
+}
