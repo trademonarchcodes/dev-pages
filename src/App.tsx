@@ -89,7 +89,7 @@ const {data:subscriptionStatus,error:subscriptionError}=await supabase.functions
 if(subscriptionError||subscriptionStatus?.error)return say(subscriptionError?.message||subscriptionStatus?.error||"Could not verify the hosting payment.");
 if(!subscriptionStatus?.active){
 SETDRAFTPROJECTID(project.id);BPROJ(project.id);await loadProjects(signedIn);await loadHostingPlans();Q(false);T("Billing & Payments");
-return say("Your .pages.dev address is saved. Pay the first year of hosting before uploading or publishing your website.");
+return say("Purchase a domain to include your first year of website hosting. No separate hosting payment or manual payment verification is needed.");
 }
 if(deploymentMode==="manual"&&method==="ZIP upload"&&!zipFile)return say("Choose a ZIP archive first.");
 if(deploymentMode==="manual"&&method==="ZIP upload"&&(zipFile!.size>52428800||!zipFile!.name.toLowerCase().endsWith(".zip")))return say("Choose a valid ZIP file no larger than 50 MB.");
