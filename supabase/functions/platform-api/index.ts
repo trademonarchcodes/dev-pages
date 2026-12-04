@@ -35,18 +35,28 @@ const unzipWebsite = (archive: Uint8Array, requireIndex = true, stripRootFolder 
       reject(new Error("ZIP archive is empty or incomplete"));
       return;
     }
-    // GitHub ZIP archives wrap the website in one repository-name directory.
-    // Strip that wrapper only when every extracted file shares the same top-level folder.
+    // Accept common website ZIP layouts: repository-name/, dist/, build/, or public/.
+    // Detect the folder that actually contains index.html, then strip it only when
+    // every archive file belongs to that same folder.
     if (stripRootFolder && output.length) {
-      const firstSegment = output[0].path.split("/")[0];
-      const prefix = firstSegment + "/";
-      if (output.every((file) => file.path.startsWith(prefix))) {
-        for (const file of output) file.path = file.path.slice(prefix.length);
+      const indexFile = output.find((file) => file.path.toLowerCase() === "index.html");
+      const indexPath = indexFile?.path || output.find((file) => /(?:^|\\/)index\\.html$/i.test(file.path))?.path;
+      if (indexPath && indexPath.includes("/")) {
+        const prefix = indexPath.slice(0, indexPath.lastIndexOf("/") + 1);
+        if (output.every((file) => file.path.startsWith(prefix))) {
+          for (const file of output) file.path = file.path.slice(prefix.length);
+        }
+      } else if (!indexPath) {
+        const firstSegment = output[0].path.split("/")[0];
+        const prefix = firstSegment + "/";
+        if (output.every((file) => file.path.startsWith(prefix))) {
+          for (const file of output) file.path = file.path.slice(prefix.length);
+        }
       }
     }
     if (requireIndex && !output.some((file) => file.path.toLowerCase() === "index.html")) {
       failed = true;
-      reject(new Error("ZIP must contain index.html at its root"));
+      reject(new Error("ZIP must contain index.html at the website root. If your site is inside a folder, ZIP that folder's contents (not its parent folder)."));
       return;
     }
     finished = true;
