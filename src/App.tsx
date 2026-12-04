@@ -69,6 +69,18 @@ await loadProjects(signedIn);EP("");UF([]);Q(false);return say("Website files up
 }
 if(!n.trim()||!slug.trim())return say("Enter a project name and address.");
 if(!supabase||!signedIn)return say("Sign in to create a project.");
+if(deploymentMode==="automatic"){
+if(!githubAccount){
+const connection=await callApi("github-connect");
+if(connection?.authorization_url){window.location.assign(connection.authorization_url);return;}
+return;
+}
+if(!githubRepo){
+const repositories=await callApi("github-list-repositories");
+if(repositories?.repositories){GR(repositories.repositories);say(repositories.repositories.length?"GitHub is connected. Choose a repository and production branch, then enable automatic deployment.":"No repositories were found for this GitHub account.");return;}
+return;
+}
+}
 const clean=slug.toLowerCase().trim();
 if(!/^[a-z0-9][a-z0-9-]{1,55}$/.test(clean))return say("Use 2–56 lowercase letters, numbers or hyphens for the .pages.dev address.");
 if(deploymentMode==="automatic"&&!draftProjectId)return say("Automatic deployment is available after your paid .pages.dev address has finished Cloudflare setup. Open My Domains and choose Set up website.");
