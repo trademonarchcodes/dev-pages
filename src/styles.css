@@ -576,7 +576,7 @@ button.is-responding::after{content:"";position:absolute;right:11px;top:50%;widt
 
 
 /* Polished notification centre */
-.dash .notification-panel{width:min(560px,100%);max-height:min(72vh,680px);padding:0;overflow:hidden;border:1px solid rgba(87,157,220,.28);border-radius:18px;background:linear-gradient(155deg,#0e1e32 0%,#091525 100%);box-shadow:0 24px 70px rgba(0,0,0,.48),0 0 0 1px rgba(83,163,255,.04);}
+.dash .notification-panel{width:min(560px,100%);max-height:min(72vh,680px);padding:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;border:1px solid rgba(87,157,220,.28);border-radius:18px;background:linear-gradient(155deg,#0e1e32 0%,#091525 100%);box-shadow:0 24px 70px rgba(0,0,0,.48),0 0 0 1px rgba(83,163,255,.04);}
 .dash .notification-heading{padding:17px 20px;background:linear-gradient(110deg,rgba(32,91,151,.28),rgba(13,29,48,.96));border-bottom:1px solid rgba(126,176,224,.14)}
 .dash .notification-heading b{font-size:15px;letter-spacing:-.02em;color:#f1f7ff}.dash .notification-heading button{padding:7px 11px;border:1px solid rgba(115,171,224,.2);border-radius:9px;background:rgba(91,150,208,.08);color:#a9c9e9;font-size:11px;font-weight:700;cursor:pointer}
 .dash .notification-panel article.notification-card{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr);gap:13px;margin:10px 12px;padding:15px;border:1px solid rgba(114,158,204,.13);border-radius:14px;background:rgba(15,31,50,.66);transition:border-color .2s,background .2s,transform .2s}
