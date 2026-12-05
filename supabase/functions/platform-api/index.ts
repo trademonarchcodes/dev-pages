@@ -1419,26 +1419,76 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(!isAdmin)return json({error:"Administrator access required"},403);
     const records=Array.isArray(input.records)?input.records:[];
     if(!records.length||records.length>500)return json({error:"Import between 1 and 500 lead rows at a time."},400);
-    const rows:any[]=[];
+    const {data:existingData,error:existingError}=await privateDb.from("partner_leads")
+      .select("id,business_name,contact_name,contact_phone,contact_email,website_url,notes,category,facebook_url,instagram_url,tiktok_url,linkedin_url,x_url,youtube_url,dedupe_key,partner_id,status,claimed_at,source,imported_by")
+      .order("created_at",{ascending:false}).limit(10000);
+    if(existingError)return json({error:"Could not load existing leads for safe matching: "+existingError.message},400);
+    const existing:any[]=existingData||[];
+    const clean=(v:any)=>String(v||"").trim();
+    const normName=(v:any)=>clean(v).toLowerCase().replace(/&/g,"and").replace(/[^a-z0-9]+/g," ").trim();
+    const normPhone=(v:any)=>clean(v).replace(/[^0-9]/g,"").replace(/^0+(?=\d{10,})/,"");
+    const siteKey=(v:any)=>{let x=clean(v);if(!x)return "";try{const u=new URL(/^https?:\/\//i.test(x)?x:"https://"+x);return u.hostname.toLowerCase().replace(/^www\./,"");}catch{return "";}};
+    const same=(a:any,b:any)=>clean(a).toLowerCase()===clean(b).toLowerCase();
+    const counts={received:records.length,inserted:0,updated:0,unchanged:0,skipped:0};
+    const fields=["contact_name","contact_phone","contact_email","website_url","notes","category","facebook_url","instagram_url","tiktok_url","linkedin_url","x_url","youtube_url"];
     for(const raw of records){
-      if(!raw||typeof raw!=="object")continue;
-      const business=String((raw as any).business_name||"").trim().slice(0,180);
-      if(!business)continue;
-      const phone=String((raw as any).contact_phone||"").trim().slice(0,60);
-      const normalized=(business+"|"+phone.replace(/[^0-9+]/g,"")).toLowerCase();
-      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(normalized));
-      const dedupeKey=Array.from(new Uint8Array(digest)).map((b)=>b.toString(16).padStart(2,"0")).join("");
-      let website=String((raw as any).website_url||"").trim().slice(0,500);
+      if(!raw||typeof raw!=="object"){counts.skipped++;continue;}
+      const business=clean((raw as any).business_name).slice(0,180);
+      if(!business){counts.skipped++;continue;}
+      const phone=clean((raw as any).contact_phone).slice(0,60);
+      let website=clean((raw as any).website_url).slice(0,500);
       if(website&&!/^https?:\/\//i.test(website))website="https://"+website;
       if(website&&!/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/i.test(website))website="";
-      rows.push({partner_id:null,business_name:business,contact_name:String((raw as any).contact_name||"").trim().slice(0,160)||null,contact_phone:phone||null,website_url:website||null,notes:String((raw as any).notes||"").trim().slice(0,2000)||null,source:"csv",imported_by:userId,dedupe_key:dedupeKey});
+      const nameKey=normName(business),phoneKey=normPhone(phone),webKey=siteKey(website);
+      const candidates=existing.filter(old=>{
+        const oldName=normName(old.business_name),oldPhone=normPhone(old.contact_phone),oldWeb=siteKey(old.website_url);
+        const nameMatch=!!nameKey&&nameKey===oldName;
+        const phoneMatch=!!phoneKey&&phoneKey===oldPhone;
+        const webMatch=!!webKey&&webKey===oldWeb;
+        const notesKey=normName((raw as any).notes),oldNotesKey=normName(old.notes);
+        const locationMatch=!!notesKey&&notesKey===oldNotesKey;
+        return (phoneMatch&&(nameMatch||webMatch))||(webMatch&&(nameMatch||phoneMatch))||
+          (nameMatch&&!phoneKey&&!oldPhone&&!webKey&&!oldWeb&&locationMatch);
+      });
+      const match=candidates.length===1?candidates[0]:null;
+      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode((nameKey+"|"+phoneKey)));
+      const dedupeKey=Array.from(new Uint8Array(digest)).map((b)=>b.toString(16).padStart(2,"0")).join("");
+      const incoming:any={
+        business_name:business,
+        contact_name:clean((raw as any).contact_name).slice(0,160),
+        contact_phone:phone,
+        contact_email:clean((raw as any).contact_email).slice(0,240),
+        website_url:website,
+        notes:clean((raw as any).notes).slice(0,2000),
+        category:clean((raw as any).category).slice(0,100),
+        facebook_url:clean((raw as any).facebook_url).slice(0,500),
+        instagram_url:clean((raw as any).instagram_url).slice(0,500),
+        tiktok_url:clean((raw as any).tiktok_url).slice(0,500),
+        linkedin_url:clean((raw as any).linkedin_url).slice(0,500),
+        x_url:clean((raw as any).x_url).slice(0,500),
+        youtube_url:clean((raw as any).youtube_url).slice(0,500)
+      };
+      if(match){
+        const patch:any={};
+        for(const field of fields){if(incoming[field]&& !same(incoming[field],match[field]))patch[field]=incoming[field];}
+        if(business&&!same(business,match.business_name))patch.business_name=business;
+        if(Object.keys(patch).length){
+          const {data,error}=await privateDb.from("partner_leads").update(patch).eq("id",match.id).select("id").maybeSingle();
+          if(error)return json({error:"Could not update lead "+business+": "+error.message},400);
+          Object.assign(match,patch);
+          counts.updated++;
+        }else counts.unchanged++;
+      }else{
+        const row:any={partner_id:null,business_name:business,source:"csv",imported_by:userId,dedupe_key:dedupeKey};
+        for(const field of fields)row[field]=incoming[field]||null;
+        const {data,error}=await privateDb.from("partner_leads").insert(row).select("id,business_name,contact_name,contact_phone,contact_email,website_url,notes,category,facebook_url,instagram_url,tiktok_url,linkedin_url,x_url,youtube_url,dedupe_key,partner_id,status,claimed_at,source,imported_by").single();
+        if(error)return json({error:"Could not add lead "+business+": "+error.message},400);
+        existing.unshift(data);
+        counts.inserted++;
+      }
     }
-    if(!rows.length)return json({error:"No valid business names were found in the import."},400);
-    const {data,error}=await privateDb.from("partner_leads").upsert(rows,{onConflict:"dedupe_key",ignoreDuplicates:true}).select("id");
-    if(error)return json({error:"Lead import failed: "+error.message},400);
-    const inserted=(data||[]).length;
-    await audit("admin.partner_leads_csv_imported","partner_lead_batch",undefined,{received:records.length,inserted,duplicates:rows.length-inserted});
-    return json({ok:true,received:records.length,inserted,duplicates:rows.length-inserted,skipped:records.length-rows.length});
+    await audit("admin.partner_leads_csv_imported","partner_lead_batch",undefined,counts);
+    return json({ok:true,...counts});
   }
 
   if (action === "claim-partner-lead") {
