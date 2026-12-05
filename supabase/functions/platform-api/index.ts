@@ -1429,6 +1429,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const normPhone=(v:any)=>clean(v).replace(/[^0-9]/g,"").replace(/^0+(?=\d{10,})/,"");
     const siteKey=(v:any)=>{let x=clean(v);if(!x)return "";try{const u=new URL(/^https?:\/\//i.test(x)?x:"https://"+x);return u.hostname.toLowerCase().replace(/^www\./,"");}catch{return "";}};
     const same=(a:any,b:any)=>clean(a).toLowerCase()===clean(b).toLowerCase();
+    const social=(v:any)=>{const x=clean(v);if(!x)return "";const candidate=/^https?:\\/\\//i.test(x)?x:"https://"+x;try{const u=new URL(candidate);return (u.protocol==="https:"||u.protocol==="http:")?candidate.slice(0,500):"";}catch{return "";}};
     const counts={received:records.length,inserted:0,updated:0,unchanged:0,skipped:0};
     const fields=["contact_name","contact_phone","contact_email","website_url","notes","category","facebook_url","instagram_url","tiktok_url","linkedin_url","x_url","youtube_url"];
     for(const raw of records){
@@ -1450,6 +1451,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         return (phoneMatch&&(nameMatch||webMatch))||(webMatch&&(nameMatch||phoneMatch))||
           (nameMatch&&!phoneKey&&!oldPhone&&!webKey&&!oldWeb&&locationMatch);
       });
+      if(candidates.length>1){counts.skipped++;continue;}
       const match=candidates.length===1?candidates[0]:null;
       const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode((nameKey+"|"+phoneKey)));
       const dedupeKey=Array.from(new Uint8Array(digest)).map((b)=>b.toString(16).padStart(2,"0")).join("");
