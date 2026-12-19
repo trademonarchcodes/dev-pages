@@ -850,6 +850,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
           p_verified_transaction_id:Number(verified.id||0)||null
         });
         if(renewalError||!renewal?.ok)return json({error:"Payment was verified, but DEVPAGES could not safely complete the renewal. Contact support before paying again."},500);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await audit("domain.pages_address_renewed","external_domain",domainOrder.domain_id,{
           domain_order_id:domainOrder.id,
           payment_id:payment.id,
@@ -871,6 +872,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         }
         const now=new Date().toISOString();
         await privateDb.from("payments").update({status:"succeeded",provider_transaction_id:Number(verified.id||0)||null,settled_at:now,callback_verified_at:now}).eq("id",payment.id);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await privateDb.from("orders").update({status:"paid",paid_at:now}).eq("id",payment.order_id);
         
         await privateDb.from("domain_orders").update({status:"provisioning",updated_at:now}).eq("id",domainOrder.id);
@@ -884,6 +886,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         }
         const now = new Date().toISOString();
         await privateDb.from("payments").update({ status: "succeeded", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await privateDb.from("orders").update({ status: "paid", paid_at: now }).eq("id", payment.order_id);
         await privateDb.from("domain_orders").update({ status: "paid", updated_at: now }).eq("id", domainOrder.id);
         const registration = await hostingerDomainRegistration({ ...domainOrder, status: "paid" });
@@ -895,10 +898,85 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
       const result=await privateDb.rpc("process_paystack_success",{p_reference:reference,p_provider_transaction_id:Number(verified.id),p_amount_minor:Number(verified.amount),p_currency:String(verified.currency),p_fee_minor:Math.max(0,Math.min(Number(verified.fees||0),Number(verified.amount)-1))});
       if(result.error)return json({error:"Payment verified but settlement could not be recorded: "+result.error.message},500);
+      await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
       const domainReconnection = await reconnectSubscriptionDomains(result.data?.subscription_id);
       await audit("billing.payment_verified","payment",payment.id,{reference,currency:payment.currency,domains_reconnected:domainReconnection.reconnected||0});
       return json({ok:true,settlement:result.data,domain_reconnection:domainReconnection});
     }catch(error){return json({error:error instanceof Error?error.message:"Payment verification failed."},502);}
+  }
+
+  if (action === "referral-dashboard") {
+    const rawCode=String((userClaims as any)?.user_metadata?.referral_code||"").trim().toUpperCase();
+    let {data:profile,error:profileError}=await privateDb.from("referral_profiles").select("user_id,referral_code,spenda_uid,spenda_verified").eq("user_id",userId).maybeSingle();
+    if(profileError)return json({error:"Could not load your referral profile."},500);
+    if(!profile){
+      let created:any=null;
+      for(let attempt=0;attempt<3&&!created;attempt++){
+        const code="DP"+crypto.randomUUID().replace(/-/g,"").slice(0,10).toUpperCase();
+        const result=await privateDb.from("referral_profiles").insert({user_id:userId,referral_code:code}).select("user_id,referral_code,spenda_uid,spenda_verified").single();
+        if(!result.error)created=result.data;
+        else if(!String(result.error.message||"").toLowerCase().includes("duplicate"))return json({error:"Could not create your referral code."},500);
+      }
+      profile=created;
+    }
+    if(!profile)return json({error:"Could not create your referral code. Please refresh."},500);
+    if(rawCode&&rawCode!==profile.referral_code){
+      const {data:referrer}=await privateDb.from("referral_profiles").select("user_id,referral_code").eq("referral_code",rawCode).maybeSingle();
+      if(referrer&&referrer.user_id!==userId){
+        const {error:attributionError}=await privateDb.from("referral_attributions").insert({referred_user_id:userId,referrer_user_id:referrer.user_id,referral_code:rawCode});
+        if(attributionError&&!String(attributionError.code||"").includes("23505"))return json({error:"Referral attribution could not be saved."},500);
+      }
+    }
+    const [walletResult,transactionResult,withdrawalResult,signupCount,paidCount,earnedResult]=await Promise.all([
+      privateDb.from("referral_wallets").select("currency,available_minor,pending_minor").eq("user_id",userId).order("currency"),
+      privateDb.from("referral_wallet_transactions").select("id,currency,amount_minor,entry_type,status,description,created_at").eq("user_id",userId).order("created_at",{ascending:false}).limit(40),
+      privateDb.from("referral_withdrawals").select("id,currency,amount_minor,status,created_at,reviewed_at,paid_at").eq("user_id",userId).order("created_at",{ascending:false}).limit(30),
+      privateDb.from("referral_attributions").select("referred_user_id",{count:"exact",head:true}).eq("referrer_user_id",userId),
+      privateDb.from("referral_wallet_transactions").select("source_user_id").eq("user_id",userId).eq("entry_type","reward"),
+      privateDb.from("referral_wallet_transactions").select("amount_minor,currency").eq("user_id",userId).eq("entry_type","reward")
+    ]);
+    if(walletResult.error||transactionResult.error||withdrawalResult.error)return json({error:"Could not load referral wallet activity."},500);
+    const totalEarned=(earnedResult.data||[]).reduce((totals:Record<string,number>,row:any)=>{totals[row.currency]=(totals[row.currency]||0)+Number(row.amount_minor||0);return totals;},{});\n    const paidReferrals=new Set((paidCount.data||[]).map((row:any)=>row.source_user_id).filter(Boolean)).size;
+    return json({referral_code:profile.referral_code,spenda_uid:profile.spenda_uid,spenda_verified:profile.spenda_verified,
+      wallets:walletResult.data||[],transactions:transactionResult.data||[],withdrawals:withdrawalResult.data||[],
+      stats:[{clicks:0,signups:signupCount.count||0,paid_referrals:paidReferrals,total_earned_by_currency:totalEarned}]});
+  }
+
+  if (action === "referral-save-spenda-uid") {
+    const spendaUid=String(input.spenda_uid||"").trim();
+    if(!/^[A-Za-z0-9_-]{4,100}$/.test(spendaUid))return json({error:"Enter a valid Spenda UID."},400);
+    const {error}=await privateDb.from("referral_profiles").update({spenda_uid:spendaUid,spenda_verified:false,updated_at:new Date().toISOString()}).eq("user_id",userId);
+    if(error)return json({error:"Could not save your Spenda UID."},500);
+    await audit("referral.spenda_uid_submitted","referral_profile");
+    return json({ok:true});
+  }
+
+  if (action === "referral-request-withdrawal") {
+    const amount=Number(input.amount_minor),currency=String(input.currency||"").toUpperCase();
+    if(!Number.isSafeInteger(amount)||amount<=0||!["NGN","USD"].includes(currency))return json({error:"Enter a valid withdrawal amount and currency."},400);
+    const {data,error}=await privateDb.rpc("create_referral_withdrawal",{p_user_id:userId,p_currency:currency,p_amount_minor:amount});
+    if(error)return json({error:error.message||"Could not reserve your referral balance."},400);
+    await audit("referral.withdrawal_requested","referral_withdrawal",data?.withdrawal_id,{currency,amount_minor:amount});
+    return json(data||{ok:true});
+  }
+
+  if (action === "admin-list-referral-withdrawals") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const {data,error}=await privateDb.from("referral_withdrawals").select("id,user_id,currency,amount_minor,spenda_uid,status,admin_notes,created_at,reviewed_at,paid_at").order("created_at",{ascending:false}).limit(200);
+    if(error)return json({error:"Could not load referral withdrawal requests."},500);
+    const ids=[...new Set((data||[]).map((x:any)=>x.user_id))];
+    const {data:users}=ids.length?await db.auth.admin.listUsers({page:1,perPage:1000}):{data:{users:[]}};
+    return json({withdrawals:(data||[]).map((x:any)=>({...x,email:(users?.users||[]).find((u:any)=>u.id===x.user_id)?.email||""}))});
+  }
+
+  if (action === "admin-review-referral-withdrawal") {
+    if(!isAdmin)return json({error:"Administrator access required."},403);
+    const withdrawalId=String(input.withdrawal_id||""),decision=String(input.decision||""),notes=String(input.notes||"").trim().slice(0,500);
+    if(!withdrawalId||!["paid","rejected"].includes(decision))return json({error:"Choose a valid withdrawal and decision."},400);
+    const {data,error}=await privateDb.rpc("review_referral_withdrawal",{p_withdrawal_id:withdrawalId,p_admin_id:userId,p_decision:decision,p_notes:notes||null});
+    if(error)return json({error:error.message||"Could not update the withdrawal request."},400);
+    await audit(decision==="paid"?"referral.withdrawal_paid":"referral.withdrawal_rejected","referral_withdrawal",withdrawalId,{decision,notes});
+    return json(data||{ok:true});
   }
 
   if (action === "list-customer-billing") {
