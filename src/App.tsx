@@ -185,7 +185,7 @@ return <div className={"dashboard "+(sidebarOpen?"sidebar-open":"sidebar-collaps
 <small>Then point the hostname to your DEVPAGES website using this CNAME:</small>
 <small>Type: CNAME · Name: {request.domain_name} · Target: {String(items.find((p:any)=>p.id===request.project_id)?.slug||"your-project")}.pages.dev</small>
 <button className="button ghost" onClick={()=>navigator.clipboard.writeText(String(items.find((p:any)=>p.id===request.project_id)?.slug||"your-project")+".pages.dev").then(()=>say("CNAME target copied."))}>Copy CNAME target</button>
-<small>For a root/apex domain (example.com), your DNS provider must support ALIAS/ANAME or CNAME flattening. Otherwise, use a subdomain such as www, or move the domain's DNS nameservers to Cloudflare.</small>
+<small>For a root/apex domain (example.com), Cloudflare Pages requires the domain zone to be active in the assigned Cloudflare account and its nameservers pointed to Cloudflare. If you want to keep DNS with your current provider, connect a subdomain such as www using the CNAME above.</small>
 <div className="inline-actions"><button className="button ghost" onClick={()=>navigator.clipboard.writeText(request.verification_record_name).then(()=>say("DNS record name copied."))}>Copy record name</button><button className="button ghost" onClick={()=>navigator.clipboard.writeText(request.verification_record_value).then(()=>say("DNS record value copied."))}>Copy TXT value</button></div>
 <button className="button" onClick={()=>verifyCustomDomainDns(request.id)}>Verify DNS and connect domain</button></>}
 {request.cloudflare_domain_status&&<small>Cloudflare Pages: {request.cloudflare_domain_status}</small>}
