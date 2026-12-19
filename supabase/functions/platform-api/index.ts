@@ -782,7 +782,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if(rowError||!row)return json({error:"Paid .pages.dev order not found."},404);
     
     if(row.status==="registered"){
-      const {data:project}=await db.from("website_projects").select("id,name,slug,pages_url,status").eq("owner_id",userId).eq("slug",String(row.domain_name).replace(/\\.pages\\.dev$/i,"")).maybeSingle();
+      const {data:project}=await db.from("website_projects").select("id,name,slug,pages_url,status").eq("owner_id",userId).eq("slug",String(row.domain_name).replace(/\.pages\.dev$/i,"")).maybeSingle();
       if(project)return json({ok:true,already_provisioned:true,project,message:"Your address is ready. Connect GitHub or upload your website ZIP."});
     }
     if(!["paid","provisioning","provisioning_failed","registered"].includes(String(row.status)))return json({error:"This address is not awaiting Cloudflare setup."},409);
@@ -841,7 +841,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       }
       if(domainOrder?.order_type==="pages_address"){
         if(payment.status==="succeeded"&&domainOrder.status==="registered"){
-          const slug=String(domainOrder.domain_name||"").replace(/\\.pages\\.dev$/i,"");
+          const slug=String(domainOrder.domain_name||"").replace(/\.pages\.dev$/i,"");
           const {data:project}=await db.from("website_projects").select("id,name,slug,pages_url,status").eq("owner_id",userId).eq("slug",slug).maybeSingle();
           return json({ok:true,domain_order:{id:domainOrder.id,status:"registered",domain_name:domainOrder.domain_name,order_type:"pages_address"},project,already_processed:true,message:"Your .pages.dev address is ready. Upload your website ZIP or connect GitHub."});
         }
@@ -2651,8 +2651,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   // then attach the hostname to the customer's existing Cloudflare Pages project.
   if (action === "create-custom-domain-hosting-checkout") {
     const projectId = String(input.project_id || "");
-    const domainName = String(input.domain_name || "").trim().toLowerCase().replace(/\\.$/, "");
-    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domainName) ||
+    const domainName = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
+    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domainName) ||
         domainName.endsWith(".pages.dev") || domainName === "localhost") {
       return json({ error: "Enter a valid custom domain name, such as example.com. DEVPAGES addresses are not custom domains." }, 400);
     }
