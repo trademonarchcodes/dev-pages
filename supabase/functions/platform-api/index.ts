@@ -2709,7 +2709,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       .eq("domain_name", domainName).maybeSingle();
     if (existingError) return json({ error: "Could not check whether this domain is already being connected." }, 500);
     if (existing && existing.owner_id !== userId) return json({ error: "This domain is already registered in DEVPAGES." }, 409);
-    if (existing && existing.project_id !== projectId && ["dns_pending","dns_verified","connecting","active"].includes(existing.status)) {
+    if (existing && existing.project_id !== projectId) {
       return json({ error: "This domain already has a DEVPAGES connection request for another website. Disconnect that request before moving the domain." }, 409);
     }
     if (existing && ["dns_pending","dns_verified","connecting","active"].includes(existing.status)) {
