@@ -2676,7 +2676,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if (priorPayment?.status === "pending" && priorPayment.checkout_url) {
         return json({ ok: true, resumed: true, authorization_url: priorPayment.checkout_url, request_id: existing.id });
       }
+      if (priorPayment?.status === "succeeded" && priorPayment.provider_reference) {
+        return json({ok:true,already_paid:true,reference:priorPayment.provider_reference,request_id:existing.id});
+      }
+      if (priorPayment?.status === "failed") {
+        return json({error:"The previous payment attempt failed. Contact DEVPAGES support so the existing request can be safely reopened."},409);
+      }
     }
+    if(existing?.status==="failed")return json({error:"This domain request needs administrator review before it can be retried."},409);
     const amountMinor = 500;
     const orderNumber = "DVP-CUSTOM-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomUUID().slice(0,8).toUpperCase();
     const { data: order, error: orderError } = await privateDb.from("orders").insert({
