@@ -2746,7 +2746,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       .select("id,owner_id,external_domain_id,order_id,payment_id,domain_name,status,verification_record_name,verification_token")
       .eq("payment_id",payment.id).maybeSingle();
     if(requestError||!request||request.owner_id!==userId)return json({error:"This payment does not belong to your account."},403);
-    if(payment.status==="succeeded")return json({ok:true,status:request.status,request_id:request.id,domain_name:request.domain_name});
+    if(payment.status==="succeeded"){
+      if(request.status==="pending_payment"){
+        await privateDb.from("custom_domain_hosting_requests").update({status:"dns_pending",updated_at:new Date().toISOString()}).eq("id",request.id);
+        await privateDb.from("external_domains").update({status:"dns_pending"}).eq("id",request.external_domain_id);
+      }
+      return json({ok:true,status:request.status==="pending_payment"?"dns_pending":request.status,request_id:request.id,domain_name:request.domain_name,
+        verification_record_name:request.verification_record_name,verification_record_type:"TXT",
+        verification_record_value:"devpages-verification="+request.verification_token});
+    }
     if(payment.currency!=="USD"||Number(payment.amount_minor)!==500||payment.is_test===true)return json({error:"The saved payment does not match the $5 custom-domain hosting fee."},409);
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},isTestAccount);
