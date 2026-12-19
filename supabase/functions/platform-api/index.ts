@@ -932,14 +932,14 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       privateDb.from("referral_wallet_transactions").select("id,currency,amount_minor,entry_type,status,description,created_at").eq("user_id",userId).order("created_at",{ascending:false}).limit(40),
       privateDb.from("referral_withdrawals").select("id,currency,amount_minor,status,created_at,reviewed_at,paid_at").eq("user_id",userId).order("created_at",{ascending:false}).limit(30),
       privateDb.from("referral_attributions").select("referred_user_id",{count:"exact",head:true}).eq("referrer_user_id",userId),
-      privateDb.from("referral_wallet_transactions").select("source_user_id",{count:"exact",head:true}).eq("user_id",userId).eq("entry_type","reward"),
-      privateDb.from("referral_wallet_transactions").select("amount_minor").eq("user_id",userId).eq("entry_type","reward").eq("currency","NGN")
+      privateDb.from("referral_wallet_transactions").select("source_user_id").eq("user_id",userId).eq("entry_type","reward"),
+      privateDb.from("referral_wallet_transactions").select("amount_minor,currency").eq("user_id",userId).eq("entry_type","reward")
     ]);
     if(walletResult.error||transactionResult.error||withdrawalResult.error)return json({error:"Could not load referral wallet activity."},500);
-    const totalNgn=(earnedResult.data||[]).reduce((sum:number,row:any)=>sum+Number(row.amount_minor||0),0);
+    const totalEarned=(earnedResult.data||[]).reduce((totals:Record<string,number>,row:any)=>{totals[row.currency]=(totals[row.currency]||0)+Number(row.amount_minor||0);return totals;},{});\n    const paidReferrals=new Set((paidCount.data||[]).map((row:any)=>row.source_user_id).filter(Boolean)).size;
     return json({referral_code:profile.referral_code,spenda_uid:profile.spenda_uid,spenda_verified:profile.spenda_verified,
       wallets:walletResult.data||[],transactions:transactionResult.data||[],withdrawals:withdrawalResult.data||[],
-      stats:[{clicks:0,signups:signupCount.count||0,paid_referrals:paidCount.count||0,total_earned_minor:totalNgn}]});
+      stats:[{clicks:0,signups:signupCount.count||0,paid_referrals:paidReferrals,total_earned_by_currency:totalEarned}]});
   }
 
   if (action === "referral-save-spenda-uid") {
