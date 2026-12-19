@@ -92,6 +92,8 @@ Deno.serve(async (req: Request) => {
         p_fee_minor: Math.max(0, Math.min(Number(verified.fees || 0), Number(verified.amount) - 1))
       });
       if (error) return reply({ error: "Payment settlement failed: " + error.message }, 500);
+      const { data: payment } = await privateDb.from("payments").select("id").eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
+      if (payment?.id) await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
     } else if (eventType === "charge.failed" && reference) {
       const { data: payment } = await privateDb.from("payments").select("id,order_id,status").eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
       if (payment && payment.status !== "succeeded") {
