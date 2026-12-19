@@ -4,7 +4,7 @@ import {supabase} from "../lib/supabase";
 
 const SPENDA_CODE="11XL39U1";
 const SPENDA_LINK="https://go.onelink.me/ao20?af_referrer_customer_id=06a92298-f76f-7eba-8000-83ed1fb4417f&c=user_referral&af_referrer_name=BRIGHT&pid=User_invite&deep_link_sub1=11XL39U1&deep_link_sub2=06a92298-f76f-7eba-8000-83ed1fb4417f&deep_link_value=signup&af_sub1=11XL39U1&inviter_user_id=06a92298-f76f-7eba-8000-83ed1fb4417f&referral_code=11XL39U1&af_sub2=06a92298-f76f-7eba-8000-83ed1fb4417f&af_referrer_uid=1794245263995-5221085454281665474&af_channel=in_app_share";
-type Dashboard={referral_code:string;wallets:{currency:string;available_minor:number;pending_minor:number}[];stats:{clicks:number;signups:number;paid_referrals:number;total_earned_minor:number}[];transactions:any[];withdrawals:any[];spenda_uid:string|null;spenda_verified:boolean};
+type Dashboard={referral_code:string;wallets:{currency:string;available_minor:number;pending_minor:number}[];stats:{clicks:number;signups:number;paid_referrals:number;total_earned_by_currency?:Record<string,number>}[];transactions:any[];withdrawals:any[];spenda_uid:string|null;spenda_verified:boolean};
 const money=(minor:number,currency:string)=>new Intl.NumberFormat("en",{style:"currency",currency,maximumFractionDigits:2}).format(Number(minor||0)/100);
 export default function ReferralCentre(){
  const [data,setData]=useState<Dashboard|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[uid,setUid]=useState(""),[amount,setAmount]=useState(""),[currency,setCurrency]=useState("NGN"),[notice,setNotice]=useState("");
