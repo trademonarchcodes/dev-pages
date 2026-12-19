@@ -136,3 +136,34 @@ revoke all on function private.review_referral_withdrawal(uuid,uuid,text,text) f
 grant execute on function private.award_referral_payment(uuid) to service_role;
 grant execute on function private.create_referral_withdrawal(uuid,text,bigint) to service_role;
 grant execute on function private.review_referral_withdrawal(uuid,uuid,text,text) to service_role;
+
+-- Reconcile referral earnings proportionally when a successful payment is refunded.
+create or replace function private.reverse_referral_reward_on_refund()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_payment private.payments%rowtype; v_reward bigint; v_refunded bigint; v_already bigint; v_target bigint; v_delta bigint; v_referrer uuid;
+begin
+ if new.status <> 'succeeded' or old.status = 'succeeded' then return new; end if;
+ select * into v_payment from private.payments where id=new.payment_id;
+ if not found or v_payment.amount_minor <= 0 then return new; end if;
+ select user_id,amount_minor into v_referrer,v_reward from private.referral_wallet_transactions
+ where payment_id=v_payment.id and entry_type='reward' order by created_at asc limit 1;
+ if v_referrer is null or v_reward is null then return new; end if;
+ select coalesce(sum(amount_minor),0) into v_refunded from private.refunds
+ where payment_id=v_payment.id and status='succeeded';
+ select coalesce(sum(abs(amount_minor)),0) into v_already from private.referral_wallet_transactions
+ where payment_id=v_payment.id and entry_type='refund_reversal';
+ v_target := least(v_reward, floor(v_reward::numeric * least(v_refunded,v_payment.amount_minor)::numeric / v_payment.amount_minor)::bigint);
+ v_delta := greatest(0,v_target-v_already);
+ if v_delta > 0 then
+   insert into private.referral_wallet_transactions(user_id,payment_id,currency,amount_minor,entry_type,description)
+   values(v_referrer,v_payment.id,v_payment.currency,-v_delta,'refund_reversal','Referral reward reversed proportionally after customer refund');
+   update private.referral_wallets set available_minor=available_minor-v_delta,updated_at=now()
+   where user_id=v_referrer and currency=v_payment.currency;
+ end if;
+ return new;
+end $$;
+drop trigger if exists referral_reward_refund_reversal on private.refunds;
+create trigger referral_reward_refund_reversal
+after update of status on private.refunds
+for each row execute function private.reverse_referral_reward_on_refund();
+revoke all on function private.reverse_referral_reward_on_refund() from public,anon,authenticated;
