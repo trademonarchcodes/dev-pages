@@ -775,6 +775,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const payload=await response.json().catch(()=>({}));
     if(!response.ok||payload.success!==true||!payload.result?.id)throw new Error("Cloudflare could not create the Pages project: "+(payload.errors||[]).map((x:any)=>x.message).join("; "));
     const cfid=String(payload.result.id);
+    // Pages may silently suffix globally reserved names; never persist a different hostname.
     const requestedAddress=String(row.domain_name||"").trim().toLowerCase();
     const assignedAddress=String(payload.result.subdomain||"").trim().toLowerCase();
     if(assignedAddress!==requestedAddress){
