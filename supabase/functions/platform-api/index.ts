@@ -850,6 +850,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
           p_verified_transaction_id:Number(verified.id||0)||null
         });
         if(renewalError||!renewal?.ok)return json({error:"Payment was verified, but DEVPAGES could not safely complete the renewal. Contact support before paying again."},500);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await audit("domain.pages_address_renewed","external_domain",domainOrder.domain_id,{
           domain_order_id:domainOrder.id,
           payment_id:payment.id,
@@ -871,6 +872,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         }
         const now=new Date().toISOString();
         await privateDb.from("payments").update({status:"succeeded",provider_transaction_id:Number(verified.id||0)||null,settled_at:now,callback_verified_at:now}).eq("id",payment.id);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await privateDb.from("orders").update({status:"paid",paid_at:now}).eq("id",payment.order_id);
         
         await privateDb.from("domain_orders").update({status:"provisioning",updated_at:now}).eq("id",domainOrder.id);
@@ -884,6 +886,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         }
         const now = new Date().toISOString();
         await privateDb.from("payments").update({ status: "succeeded", provider_transaction_id: Number(verified.id || 0) || null, settled_at: now, callback_verified_at: now }).eq("id", payment.id);
+        await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
         await privateDb.from("orders").update({ status: "paid", paid_at: now }).eq("id", payment.order_id);
         await privateDb.from("domain_orders").update({ status: "paid", updated_at: now }).eq("id", domainOrder.id);
         const registration = await hostingerDomainRegistration({ ...domainOrder, status: "paid" });
@@ -895,6 +898,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         return json({error:"Paystack verification does not match the saved order amount, currency or successful status."},409);
       const result=await privateDb.rpc("process_paystack_success",{p_reference:reference,p_provider_transaction_id:Number(verified.id),p_amount_minor:Number(verified.amount),p_currency:String(verified.currency),p_fee_minor:Math.max(0,Math.min(Number(verified.fees||0),Number(verified.amount)-1))});
       if(result.error)return json({error:"Payment verified but settlement could not be recorded: "+result.error.message},500);
+      await privateDb.rpc("award_referral_payment",{p_payment_id:payment.id});
       const domainReconnection = await reconnectSubscriptionDomains(result.data?.subscription_id);
       await audit("billing.payment_verified","payment",payment.id,{reference,currency:payment.currency,domains_reconnected:domainReconnection.reconnected||0});
       return json({ok:true,settlement:result.data,domain_reconnection:domainReconnection});
