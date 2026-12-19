@@ -936,7 +936,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       privateDb.from("referral_wallet_transactions").select("amount_minor,currency").eq("user_id",userId).eq("entry_type","reward")
     ]);
     if(walletResult.error||transactionResult.error||withdrawalResult.error)return json({error:"Could not load referral wallet activity."},500);
-    const totalEarned=(earnedResult.data||[]).reduce((totals:Record<string,number>,row:any)=>{totals[row.currency]=(totals[row.currency]||0)+Number(row.amount_minor||0);return totals;},{});\n    const paidReferrals=new Set((paidCount.data||[]).map((row:any)=>row.source_user_id).filter(Boolean)).size;
+    const totalEarned=(earnedResult.data||[]).reduce((totals:Record<string,number>,row:any)=>{totals[row.currency]=(totals[row.currency]||0)+Number(row.amount_minor||0);return totals;},{});
+    const paidReferrals=new Set((paidCount.data||[]).map((row:any)=>row.source_user_id).filter(Boolean)).size;
     return json({referral_code:profile.referral_code,spenda_uid:profile.spenda_uid,spenda_verified:profile.spenda_verified,
       wallets:walletResult.data||[],transactions:transactionResult.data||[],withdrawals:withdrawalResult.data||[],
       stats:[{clicks:0,signups:signupCount.count||0,paid_referrals:paidReferrals,total_earned_by_currency:totalEarned}]});
