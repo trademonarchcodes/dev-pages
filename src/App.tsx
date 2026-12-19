@@ -186,7 +186,7 @@ return <div className={"dashboard "+(sidebarOpen?"sidebar-open":"sidebar-collaps
 <div className="inline-actions"><h3>Custom domain setup</h3><button className="button ghost" onClick={loadCustomDomainRequests}>Refresh requests</button></div>
 {customDomainRequests.length===0?<p>No custom-domain hosting requests yet.</p>:customDomainRequests.map((request:any)=><div className="domain-row" key={request.id}>
 <b>{request.domain_name}</b><span>{String(request.status||"").replaceAll("_"," ")}</span><small>Included with active DEVPAGES hosting · no extra connection fee</small>
-{request.status==="pending_payment"&&<><small>Setup is included. Continue with the DNS instructions below.</small></>}
+{request.status==="pending_payment"&&<><small>This older request can continue under the included setup policy.</small><button className="button" onClick={()=>resumeCustomDomainPayment(request)}>Continue included setup</button></>}
 {["dns_pending","dns_verified","connecting","failed"].includes(request.status)&&<>
 <p>Add this DNS record at your domain registrar to prove ownership:</p><small>Type: TXT</small><small>Name / Host: <b>{request.verification_record_name}</b></small><small>Value: <b>{request.verification_record_value}</b></small>
 <small>Then point the hostname to your DEVPAGES website using this CNAME:</small>
