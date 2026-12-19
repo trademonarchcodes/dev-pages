@@ -2772,8 +2772,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   if (action === "verify-custom-domain-dns-and-connect") {
     const requestId=String(input.request_id||"");
     if(!requestId)return json({error:"Custom-domain request ID is required."},400);
-    const {data:request,error:requestError}=await privateDb.from("custom_domain_hosting_requests")
-      .select("*").eq("id",requestId).eq("owner_id",userId).maybeSingle();
+    let requestQuery=privateDb.from("custom_domain_hosting_requests").select("*").eq("id",requestId);
+    if(!isAdmin)requestQuery=requestQuery.eq("owner_id",userId);
+    const {data:request,error:requestError}=await requestQuery.maybeSingle();
     if(requestError||!request)return json({error:"Custom-domain request not found."},404);
     const {data:payment}=await privateDb.from("payments").select("status,provider,currency,amount_minor").eq("id",request.payment_id).maybeSingle();
     if(payment?.status!=="succeeded"||payment.provider!=="paystack"||payment.currency!=="USD"||Number(payment.amount_minor)!==500)return json({error:"Complete the verified $5 USD payment before connecting this domain."},409);
@@ -2786,7 +2787,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const found=answers.some((answer:any)=>String(answer.data||"").replace(/^"+|"+$/g,"").replace(/\\\\032/g," ").trim()===expected);
     if(!found)return json({error:"DNS verification record was not found yet. Add the TXT record exactly as shown, wait for DNS propagation, then retry.",status:"dns_pending",verification_record_name:request.verification_record_name,verification_record_type:"TXT",verification_record_value:expected},409);
     await privateDb.from("custom_domain_hosting_requests").update({status:"dns_verified",dns_verified_at:new Date().toISOString(),last_error:null,updated_at:new Date().toISOString()}).eq("id",request.id);
-    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id",request.project_id).eq("owner_id",userId).maybeSingle();
+    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id",request.project_id).eq("owner_id",request.owner_id).maybeSingle();
     if(projectError||!project||!project.cloudflare_project_id)return json({error:"The website project is no longer available for domain connection."},409);
     const {accountId,apiToken}=await cloudflareCredentialsForProject(project.id);
     if(!accountId||!apiToken)return json({error:"The assigned hosting account is not configured for custom-domain connections."},503);
@@ -2905,6 +2906,15 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (saveError) return json({ error: "Cloudflare accepted the domain but DEVPAGES could not save its validation details." }, 500);
     await audit("domain.pages_domain_" + action, "external_domain", domain.id, { domain_name: domain.domain_name, cloudflare_status: cfStatus });
     return json({ ok: true, domain: { ...item, domain_name: domain.domain_name }, project_url: project.pages_url });
+  }
+
+  if (action === "admin-list-custom-domain-hosting-requests") {
+    if (!isAdmin) return json({error:"Administrator access required."},403);
+    const {data,error}=await privateDb.from("custom_domain_hosting_requests")
+      .select("id,owner_id,project_id,external_domain_id,order_id,payment_id,domain_name,currency,amount_minor,status,dns_verified_at,cloudflare_domain_status,last_error,created_at,updated_at")
+      .order("created_at",{ascending:false}).limit(250);
+    if(error)return json({error:"Could not load custom-domain hosting requests."},500);
+    return json({requests:data||[]});
   }
 
   if (action === "admin-list-domains") {
