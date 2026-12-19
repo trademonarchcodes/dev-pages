@@ -735,6 +735,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         const c=await cloudflareCredentialsForAccount(accountId);
         const check=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+slug,{headers:{Authorization:"Bearer "+c.apiToken}});
         if(check.ok){
+          const checkPayload=await check.json().catch(()=>({}));
+          const assignedAddress=String(checkPayload?.result?.subdomain||"").trim().toLowerCase();
+          const requestedAddress=String(row.domain_name||"").trim().toLowerCase();
+          if(assignedAddress!==requestedAddress){
+            const cleanup=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+slug,{method:"DELETE",headers:{Authorization:"Bearer "+c.apiToken}});
+            const cleanupPayload=await cleanup.json().catch(()=>({}));
+            const removed=cleanup.ok&&cleanupPayload?.success===true;
+            const message="Exact address reservation failed during recovery. Requested "+requestedAddress+"; provider assigned "+(assignedAddress||"an alternate Pages address")+". "+(removed?"The alternate project was removed.":"The alternate project needs administrator cleanup.")+" Payment/order retained for support resolution.";
+            await privateDb.from("domain_orders").update({status:"provisioning_failed",registrar_reference:removed?null:row.registrar_reference,admin_notes:message,updated_at:new Date().toISOString()}).eq("id",row.id);
+            throw new Error(message);
+          }
           const {data:project,error:pe}=await db.from("website_projects").insert({owner_id:row.customer_id,name:slug,slug,status:"draft",cloudflare_project_id:row.registrar_reference,pages_url:"https://"+row.domain_name,production_branch:"main"}).select("id,slug,cloudflare_project_id,pages_url").single();
           if(pe||!project)throw new Error("Cloudflare project is confirmed, but the DEVPAGES project record still needs recovery.");
           await privateDb.from("devcloud_project_assignments").upsert({project_id:project.id,devcloud_account_id:acct.id,cloudflare_project_id:row.registrar_reference},{onConflict:"project_id"});
@@ -763,8 +774,21 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     const response=await fetch("https://api.cloudflare.com/client/v4/accounts/"+chosen.account_id+"/pages/projects",{method:"POST",headers:{Authorization:"Bearer "+cred.apiToken,"Content-Type":"application/json"},body:JSON.stringify({name:slug,production_branch:"main"})});
     const payload=await response.json().catch(()=>({}));
     if(!response.ok||payload.success!==true||!payload.result?.id)throw new Error("Cloudflare could not create the Pages project: "+(payload.errors||[]).map((x:any)=>x.message).join("; "));
-    const cfid=String(payload.result.id),expires=new Date(Date.now()+365*86400000).toISOString();
-    await privateDb.from("domain_orders").update({registrar_reference:cfid,due_at:expires,admin_notes:"Cloudflare account "+chosen.account_id+"; project "+cfid,updated_at:new Date().toISOString()}).eq("id",row.id);
+    const cfid=String(payload.result.id);
+    // Pages may silently suffix globally reserved names; never persist a different hostname.
+    const requestedAddress=String(row.domain_name||"").trim().toLowerCase();
+    const assignedAddress=String(payload.result.subdomain||"").trim().toLowerCase();
+    if(assignedAddress!==requestedAddress){
+      const cleanupResponse=await fetch("https://api.cloudflare.com/client/v4/accounts/"+chosen.account_id+"/pages/projects/"+encodeURIComponent(slug),{method:"DELETE",headers:{Authorization:"Bearer "+cred.apiToken}});
+      const cleanupPayload=await cleanupResponse.json().catch(()=>({}));
+      const removed=cleanupResponse.ok&&cleanupPayload?.success===true;
+      const offered=assignedAddress||"an alternate Pages address";
+      const message="Exact address reservation failed. Requested "+requestedAddress+"; provider assigned "+offered+". "+(removed?"The alternate project was automatically removed.":"The alternate project could not be removed automatically and is retained for administrator cleanup.")+" Payment/order retained for support resolution.";
+      await privateDb.from("domain_orders").update({status:"provisioning_failed",registrar_reference:removed?null:cfid,admin_notes:"Cloudflare account "+chosen.account_id+"; "+message,updated_at:new Date().toISOString()}).eq("id",row.id);
+      throw new Error(message);
+    }
+    const expires=new Date(Date.now()+365*86400000).toISOString();
+    await privateDb.from("domain_orders").update({registrar_reference:cfid,due_at:expires,admin_notes:"Cloudflare account "+chosen.account_id+"; project "+cfid+"; exact address confirmed: "+assignedAddress,updated_at:new Date().toISOString()}).eq("id",row.id);
     const {data:project,error:projectError}=await db.from("website_projects").insert({owner_id:row.customer_id,name:slug,slug,status:"draft",cloudflare_project_id:cfid,pages_url:"https://"+row.domain_name,production_branch:"main"}).select("id,slug,cloudflare_project_id,pages_url").single();
     if(projectError||!project)throw new Error("Cloudflare created the project but DEVPAGES could not save its dashboard record. The project ID is recorded for recovery.");
     if(chosen.id){const {error:ae}=await privateDb.from("devcloud_project_assignments").insert({project_id:project.id,devcloud_account_id:chosen.id,cloudflare_project_id:cfid});if(ae)throw new Error("Project created but DevCloud assignment needs administrator attention.");}
@@ -2223,7 +2247,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (dnsPayloads.some(payload => Number(payload.Status) === 0 && Array.isArray(payload.Answer) && payload.Answer.length > 0)) {
       return json({ available: false, address, reason: "This .pages.dev address already resolves publicly and is in use outside the connected DEVPAGES accounts." });
     }
-    return json({ available: true, address, note: "No project was found in connected DevCloud accounts or public DNS. Cloudflare confirms final availability when the project is created." });
+    return json({ available: true, address, note: "Preliminary check only: no matching project or public DNS record was found. The address is confirmed only if the provider assigns this exact name during reservation; DEVPAGES will reject and remove any alternate suffixed address." });
   }
 
 
