@@ -2671,8 +2671,8 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
 
-  // Paid custom-domain hosting: fixed USD $5 one-time setup fee, DNS ownership proof,
-  // then attach the hostname to the customer's existing Cloudflare Pages project.
+  // Custom-domain connection is included with an active DEVPAGES hosting period.
+  // DNS TXT ownership proof is mandatory before attaching the hostname to Pages.
   if (action === "create-custom-domain-hosting-checkout") {
     const projectId = String(input.project_id || "");
     const domainName = String(input.domain_name || "").trim().toLowerCase().replace(/\.$/, "");
@@ -2705,10 +2705,13 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (!hasHosting) return json({ error: "Activate hosting for this website first. Custom-domain connection is included with your active hosting period; there is no separate connection fee." }, 409);
 
     const { data: existing, error: existingError } = await privateDb.from("custom_domain_hosting_requests")
-      .select("id,owner_id,status,order_id,payment_id,external_domain_id,domain_name,verification_record_name,verification_token")
+      .select("id,owner_id,project_id,status,order_id,payment_id,external_domain_id,domain_name,verification_record_name,verification_token")
       .eq("domain_name", domainName).maybeSingle();
     if (existingError) return json({ error: "Could not check whether this domain is already being connected." }, 500);
     if (existing && existing.owner_id !== userId) return json({ error: "This domain is already registered in DEVPAGES." }, 409);
+    if (existing && existing.project_id !== projectId) {
+      return json({ error: "This domain already has a DEVPAGES connection request for another website. Disconnect that request before moving the domain." }, 409);
+    }
     if (existing && ["dns_pending","dns_verified","connecting","active"].includes(existing.status)) {
       return json({ ok:true, already_exists:true, request_id:existing.id, domain_name:existing.domain_name,
         status:existing.status, verification_record_name:existing.verification_record_name,
@@ -2767,37 +2770,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "verify-custom-domain-hosting-payment") {
-    const reference = String(input.reference || "");
-    if (!reference || reference.length > 120) return json({error:"A valid payment reference is required."},400);
-    const {data:payment,error:paymentError} = await privateDb.from("payments")
-      .select("id,order_id,amount_minor,currency,status,provider_reference,is_test,provider")
-      .eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
-    if(paymentError||!payment)return json({error:"Custom-domain payment was not found."},404);
-    const {data:request,error:requestError} = await privateDb.from("custom_domain_hosting_requests")
-      .select("id,owner_id,external_domain_id,order_id,payment_id,domain_name,status,verification_record_name,verification_token")
-      .eq("payment_id",payment.id).maybeSingle();
-    if(requestError||!request||request.owner_id!==userId)return json({error:"This payment does not belong to your account."},403);
-    if(payment.status==="succeeded"){
-      if(request.status==="pending_payment"){
-        await privateDb.from("custom_domain_hosting_requests").update({status:"dns_pending",updated_at:new Date().toISOString()}).eq("id",request.id);
-        await privateDb.from("external_domains").update({status:"dns_pending"}).eq("id",request.external_domain_id);
-      }
-      return json({ok:true,status:request.status==="pending_payment"?"dns_pending":request.status,request_id:request.id,domain_name:request.domain_name,
-        verification_record_name:request.verification_record_name,verification_record_type:"TXT",
-        verification_record_value:"devpages-verification="+request.verification_token});
-    }
-    if(payment.currency!=="USD"||Number(payment.amount_minor)!==500||payment.is_test===true)return json({error:"The saved payment does not match the $5 custom-domain hosting fee."},409);
-    try{
-      const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},isTestAccount);
-      if(verified.status!=="success"||Number(verified.amount)!==500||verified.currency!=="USD")return json({error:"Paystack verification did not confirm the exact $5 USD payment."},409);
-      const {error:savePaymentError}=await privateDb.from("payments").update({status:"succeeded",provider_transaction_id:Number(verified.id||0)||null,settled_at:new Date().toISOString(),callback_verified_at:new Date().toISOString()}).eq("id",payment.id);
-      if(savePaymentError)return json({error:"Payment was verified, but DEVPAGES could not update its ledger. Contact support; do not pay again."},500);
-      await privateDb.from("orders").update({status:"paid",paid_at:new Date().toISOString()}).eq("id",request.order_id);
-      await privateDb.from("custom_domain_hosting_requests").update({status:"dns_pending",last_error:null,updated_at:new Date().toISOString()}).eq("id",request.id);
-      await privateDb.from("external_domains").update({status:"dns_pending"}).eq("id",request.external_domain_id);
-      await audit("custom_domain_hosting.payment_verified","custom_domain_hosting_request",request.id,{domain_name:request.domain_name,currency:"USD",amount_minor:500});
-      return json({ok:true,status:"dns_pending",request_id:request.id,domain_name:request.domain_name,verification_record_name:request.verification_record_name,verification_record_type:"TXT",verification_record_value:"devpages-verification="+request.verification_token});
-    }catch(error){return json({error:error instanceof Error?error.message:"Could not verify Paystack payment."},502);}
+    return json({ error: "Separate custom-domain payments are no longer used. Custom-domain connection is included with active DEVPAGES hosting. Start or resume setup from Domain Centre; no additional payment is required." }, 410);
   }
 
   if (action === "list-custom-domain-hosting-requests") {
@@ -2855,7 +2828,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       if(!listResponse.ok||cfPayload.success!==true)return json({error:"Cloudflare already knows this domain, but its connection status could not be loaded."},502);
     }
     const list=Array.isArray(cfPayload.result)?cfPayload.result:[cfPayload.result].filter(Boolean);
-    const cfDomain=list.find((x:any)=>x.name===request.domain_name)||list[0];
+    const cfDomain=list.find((x:any)=>String(x.name||"").toLowerCase()===String(request.domain_name||"").toLowerCase());
     if(!cfDomain)return json({error:"Cloudflare did not return the requested domain after connection."},502);
     const cfStatus=String(cfDomain.status||cfDomain.validation_data?.status||"pending");
     const requestStatus=cfStatus==="active"?"active":"dns_verified";
@@ -2865,11 +2838,12 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
       last_error:null,updated_at:new Date().toISOString()
     }).eq("id",request.id);
     if(requestSaveError)return json({error:"Cloudflare accepted the domain, but DEVPAGES could not save its connection status."},500);
-    await privateDb.from("external_domains").update({
+    const {error:externalSaveError}=await privateDb.from("external_domains").update({
       status:cfStatus==="active"?"active":"dns_pending",cloudflare_domain_id:cfDomain.id||null,
       cloudflare_domain_status:cfStatus,cloudflare_validation_data:cfDomain.validation_data||null,
       cloudflare_verification_data:cfDomain.verification_data||null,last_verified_at:new Date().toISOString()
     }).eq("id",request.external_domain_id);
+    if(externalSaveError)return json({error:"Cloudflare accepted the domain, but DEVPAGES could not save its domain record. Retry the DNS verification; do not create another request."},500);
     await audit("custom_domain_hosting.dns_verified_and_connected","custom_domain_hosting_request",request.id,{domain_name:request.domain_name,cloudflare_status:cfStatus});
     return json({ok:true,status:requestStatus,domain_name:request.domain_name,cloudflare_status:cfStatus,
       validation_data:cfDomain.validation_data||null,verification_data:cfDomain.verification_data||null,
@@ -2905,59 +2879,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
   }
 
   if (action === "link-pages-custom-domain" || action === "refresh-pages-custom-domain") {
-    const domainId = String(input.domain_id || "");
-    if (!domainId) return json({ error: "Domain request ID is required." }, 400);
-    const { data: domain, error: domainError } = await privateDb.from("external_domains")
-      .select("id,owner_id,project_id,domain_name,cloudflare_domain_id,subscription_disconnected_at").eq("id", domainId).eq("owner_id", userId).maybeSingle();
-    if (domainError || !domain) return json({ error: "Domain request not found or access denied." }, 404);
-    if (domain.subscription_disconnected_at && !isAdmin) {
-      return json({ error: "Only a DEVPAGES administrator can manually reconnect a suspended custom domain. Renew the hosting subscription to restore it automatically." }, 403);
-    }
-    if (!domain.project_id) return json({ error: "Link this domain to a website project first." }, 400);
-    const { data: project, error: projectError } = await db.from("website_projects")
-      .select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id", domain.project_id).eq("owner_id", userId).maybeSingle();
-    if (projectError || !project || !project.cloudflare_project_id) return json({ error: "Deploy the selected website before attaching a custom domain." }, 409);
-    const { accountId, apiToken } = await cloudflareCredentialsForProject(project.id);
-    if (!accountId || !apiToken) return json({ error: "Cloudflare Pages domain integration is not configured for the assigned DevCloud." }, 503);
-    const base = "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/pages/projects/" + project.slug + "/domains";
-    const headers = { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" };
-    let payload: any;
-    if (action === "link-pages-custom-domain" && !domain.cloudflare_domain_id) {
-      const response = await fetch(base, { method: "POST", headers, body: JSON.stringify({ name: domain.domain_name }) });
-      payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload.success === false) {
-        if (response.status !== 409) {
-          const reason = (payload.errors || []).map((item: any) => item.message).join("; ");
-          return json({ error: reason || "Cloudflare could not attach this custom domain." }, 502);
-        }
-        // A previous attempt may have created the domain before the response was lost.
-        const listResponse = await fetch(base + "?per_page=25", { headers });
-        payload = await listResponse.json().catch(() => ({}));
-        if (!listResponse.ok || payload.success === false) return json({ error: "Cloudflare reports this domain already exists, but its status could not be loaded." }, 502);
-      }
-    } else {
-      const response = await fetch(base + "?per_page=25", { headers });
-      payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload.success === false) return json({ error: "Could not refresh Cloudflare Pages domain status." }, 502);
-    }
-    const resultList = Array.isArray(payload.result) ? payload.result : [payload.result].filter(Boolean);
-    const item = resultList.find((candidate: any) => candidate.name === domain.domain_name) ||
-      (action === "link-pages-custom-domain" ? resultList[0] : null);
-    if (!item) return json({ error: "Cloudflare has not returned this domain. Check the Pages project and try again." }, 404);
-    const cfStatus = String(item.status || item.validation_data?.status || "pending");
-    const patch = {
-      cloudflare_domain_id: item.id || domain.cloudflare_domain_id,
-      cloudflare_domain_status: cfStatus,
-      cloudflare_validation_data: item.validation_data || null,
-      cloudflare_verification_data: item.verification_data || null,
-      cloudflare_zone_tag: item.zone_tag || null,
-      status: cfStatus === "active" ? "active" : "dns_pending",
-      last_verified_at: new Date().toISOString()
-    };
-    const { error: saveError } = await privateDb.from("external_domains").update(patch).eq("id", domain.id).eq("owner_id", userId);
-    if (saveError) return json({ error: "Cloudflare accepted the domain but DEVPAGES could not save its validation details." }, 500);
-    await audit("domain.pages_domain_" + action, "external_domain", domain.id, { domain_name: domain.domain_name, cloudflare_status: cfStatus });
-    return json({ ok: true, domain: { ...item, domain_name: domain.domain_name }, project_url: project.pages_url });
+    return json({ error: "Direct custom-domain linking is disabled until DNS ownership is verified. Open Domain Centre, start the included custom-domain setup, add the TXT verification record, then select Verify and connect." }, 410);
   }
 
   if (action === "admin-list-custom-domain-hosting-requests") {
