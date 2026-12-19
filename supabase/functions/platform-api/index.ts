@@ -2646,6 +2646,183 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     catch(e){await privateDb.from("payments").update({status:"failed"}).eq("id",payment.id);await privateDb.from("orders").update({status:"failed"}).eq("id",order.id);await privateDb.from("domain_orders").update({status:"payment_failed"}).eq("id",domainOrder.id);return json({error:e instanceof Error?e.message:"Could not initialize renewal checkout."},502);}
   }
 
+
+  // Paid custom-domain hosting: fixed USD $5 one-time setup fee, DNS ownership proof,
+  // then attach the hostname to the customer's existing Cloudflare Pages project.
+  if (action === "create-custom-domain-hosting-checkout") {
+    if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return json({ error: "A verified account email is required for checkout." }, 400);
+    if (!enabledCurrencies.includes("USD")) return json({ error: "USD payments are not enabled for this platform." }, 503);
+    const projectId = String(input.project_id || "");
+    const domainName = String(input.domain_name || "").trim().toLowerCase().replace(/\\.$/, "");
+    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domainName) ||
+        domainName.endsWith(".pages.dev") || domainName === "localhost") {
+      return json({ error: "Enter a valid custom domain name, such as example.com. DEVPAGES addresses are not custom domains." }, 400);
+    }
+    const { data: project, error: projectError } = await db.from("website_projects")
+      .select("id,owner_id,slug,cloudflare_project_id,pages_url")
+      .eq("id", projectId).eq("owner_id", userId).maybeSingle();
+    if (projectError || !project) return json({ error: "Choose a website that belongs to your account." }, 404);
+    if (!project.cloudflare_project_id) return json({ error: "Deploy this website before connecting a custom domain." }, 409);
+    const { data: existing, error: existingError } = await privateDb.from("custom_domain_hosting_requests")
+      .select("id,status,order_id,payment_id").eq("domain_name", domainName).maybeSingle();
+    if (existingError) return json({ error: "Could not check whether this domain is already being connected." }, 500);
+    if (existing && existing.owner_id !== userId) return json({ error: "This domain is already registered in DEVPAGES." }, 409);
+    if (existing && ["dns_pending","dns_verified","connecting","active"].includes(existing.status)) {
+      return json({ error: "This domain already has a hosting request. Open My Domains to continue setup." }, 409);
+    }
+    if (existing && existing.status === "pending_payment") {
+      const { data: priorPayment } = await privateDb.from("payments")
+        .select("checkout_url,status,provider_reference").eq("id", existing.payment_id).maybeSingle();
+      if (priorPayment?.status === "pending" && priorPayment.checkout_url) {
+        return json({ ok: true, resumed: true, authorization_url: priorPayment.checkout_url, request_id: existing.id });
+      }
+    }
+    const amountMinor = 500;
+    const orderNumber = "DVP-CUSTOM-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomUUID().slice(0,8).toUpperCase();
+    const { data: order, error: orderError } = await privateDb.from("orders").insert({
+      customer_id:userId, order_number:orderNumber, currency:"USD", subtotal_minor:amountMinor,
+      total_minor:amountMinor, status:"pending", is_test:false
+    }).select("id,order_number").single();
+    if (orderError || !order) return json({ error: "Could not create the custom-domain order." }, 500);
+    const { error: itemError } = await privateDb.from("order_items").insert({
+      order_id:order.id, description_snapshot:"Custom domain hosting · " + domainName,
+      quantity:1, unit_amount_minor:amountMinor, total_amount_minor:amountMinor,
+      price_snapshot:{service:"custom_domain_hosting",domain_name:domainName,fee_usd:5}
+    });
+    if (itemError) { await privateDb.from("orders").delete().eq("id",order.id); return json({ error: "Could not save the order details." }, 500); }
+    const verificationToken = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2,"0")).join("");
+    const recordName = "_devpages-verification." + domainName;
+    const { data: domain, error: domainError } = await privateDb.from("external_domains").insert({
+      owner_id:userId, project_id:projectId, domain_name:domainName, registrar:"customer_dns",
+      status:"pending", renewal_mode:"manual", dns_records:[]
+    }).select("id").single();
+    if (domainError || !domain) { await privateDb.from("orders").delete().eq("id",order.id); return json({ error: domainError?.code === "23505" ? "This domain is already registered in DEVPAGES." : "Could not save the domain request." }, 409); }
+    const { data: request, error: requestError } = await privateDb.from("custom_domain_hosting_requests").insert({
+      owner_id:userId, project_id:projectId, external_domain_id:domain.id, order_id:order.id,
+      domain_name:domainName, currency:"USD", amount_minor:amountMinor, status:"pending_payment",
+      verification_record_name:recordName, verification_token:verificationToken
+    }).select("id").single();
+    if (requestError || !request) {
+      await privateDb.from("external_domains").delete().eq("id",domain.id);
+      await privateDb.from("orders").delete().eq("id",order.id);
+      return json({ error: "Could not save the domain verification request." }, 500);
+    }
+    const reference = "DVPCUSTOM" + crypto.randomUUID().replaceAll("-","").slice(0,24).toUpperCase();
+    const { data: payment, error: paymentError } = await privateDb.from("payments").insert({
+      order_id:order.id, provider:"paystack", provider_reference:reference,
+      idempotency_key:crypto.randomUUID(), currency:"USD", amount_minor:amountMinor,
+      status:"initialized", is_test:false
+    }).select("id").single();
+    if (paymentError || !payment) return json({ error: "Could not create the payment record. Contact support before retrying." }, 500);
+    await privateDb.from("custom_domain_hosting_requests").update({payment_id:payment.id}).eq("id",request.id);
+    try {
+      const appUrl = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\\/$/,"");
+      const checkout = await paystackRequest("/transaction/initialize", { method:"POST", body:JSON.stringify({
+        email, amount:amountMinor, currency:"USD", reference, callback_url:appUrl + "/billing/return",
+        metadata:{platform:"DEVPAGES",service:"custom_domain_hosting",request_id:request.id,order_id:order.id,project_id:projectId,domain:domainName}
+      })});
+      const { error: saveError } = await privateDb.from("payments").update({
+        checkout_url:checkout.authorization_url, access_code:checkout.access_code, status:"pending"
+      }).eq("id",payment.id);
+      if (saveError) throw new Error("Checkout was created but DEVPAGES could not save its payment link.");
+      await audit("custom_domain_hosting.checkout_initialized","custom_domain_hosting_request",request.id,{domain_name:domainName,currency:"USD",amount_minor:amountMinor});
+      return json({ok:true,request_id:request.id,domain_name:domainName,authorization_url:checkout.authorization_url,reference,currency:"USD",amount_minor:amountMinor});
+    } catch (error) {
+      await privateDb.from("payments").update({status:"failed"}).eq("id",payment.id);
+      await privateDb.from("orders").update({status:"failed"}).eq("id",order.id);
+      await privateDb.from("custom_domain_hosting_requests").update({status:"failed",last_error:"Checkout initialization failed."}).eq("id",request.id);
+      return json({error:error instanceof Error?error.message:"Could not initialize Paystack checkout."},502);
+    }
+  }
+
+  if (action === "verify-custom-domain-hosting-payment") {
+    const reference = String(input.reference || "");
+    if (!reference || reference.length > 120) return json({error:"A valid payment reference is required."},400);
+    const {data:payment,error:paymentError} = await privateDb.from("payments")
+      .select("id,order_id,amount_minor,currency,status,provider_reference,is_test,provider")
+      .eq("provider","paystack").eq("provider_reference",reference).maybeSingle();
+    if(paymentError||!payment)return json({error:"Custom-domain payment was not found."},404);
+    const {data:request,error:requestError} = await privateDb.from("custom_domain_hosting_requests")
+      .select("id,owner_id,external_domain_id,order_id,payment_id,domain_name,status,verification_record_name,verification_token")
+      .eq("payment_id",payment.id).maybeSingle();
+    if(requestError||!request||request.owner_id!==userId)return json({error:"This payment does not belong to your account."},403);
+    if(payment.status==="succeeded")return json({ok:true,status:request.status,request_id:request.id,domain_name:request.domain_name});
+    if(payment.currency!=="USD"||Number(payment.amount_minor)!==500||payment.is_test===true)return json({error:"The saved payment does not match the $5 custom-domain hosting fee."},409);
+    try{
+      const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},isTestAccount);
+      if(verified.status!=="success"||Number(verified.amount)!==500||verified.currency!=="USD")return json({error:"Paystack verification did not confirm the exact $5 USD payment."},409);
+      const {error:savePaymentError}=await privateDb.from("payments").update({status:"succeeded",paid_at:new Date().toISOString(),channel:verified.channel||null}).eq("id",payment.id);
+      if(savePaymentError)return json({error:"Payment was verified, but DEVPAGES could not update its ledger. Contact support; do not pay again."},500);
+      await privateDb.from("orders").update({status:"succeeded"}).eq("id",request.order_id);
+      await privateDb.from("custom_domain_hosting_requests").update({status:"dns_pending",last_error:null,updated_at:new Date().toISOString()}).eq("id",request.id);
+      await privateDb.from("external_domains").update({status:"dns_pending"}).eq("id",request.external_domain_id);
+      await audit("custom_domain_hosting.payment_verified","custom_domain_hosting_request",request.id,{domain_name:request.domain_name,currency:"USD",amount_minor:500});
+      return json({ok:true,status:"dns_pending",request_id:request.id,domain_name:request.domain_name,verification_record_name:request.verification_record_name,verification_record_type:"TXT",verification_record_value:"devpages-verification="+request.verification_token});
+    }catch(error){return json({error:error instanceof Error?error.message:"Could not verify Paystack payment."},502);}
+  }
+
+  if (action === "list-custom-domain-hosting-requests") {
+    const {data,error}=await privateDb.from("custom_domain_hosting_requests")
+      .select("id,project_id,external_domain_id,domain_name,status,verification_record_name,verification_token,dns_verified_at,cloudflare_domain_status,cloudflare_validation_data,cloudflare_verification_data,last_error,created_at,updated_at")
+      .eq("owner_id",userId).order("created_at",{ascending:false});
+    if(error)return json({error:"Could not load your custom-domain hosting requests."},500);
+    return json({requests:(data||[]).map((row:any)=>({...row,verification_record_value:"devpages-verification="+row.verification_token}))});
+  }
+
+  if (action === "verify-custom-domain-dns-and-connect") {
+    const requestId=String(input.request_id||"");
+    if(!requestId)return json({error:"Custom-domain request ID is required."},400);
+    const {data:request,error:requestError}=await privateDb.from("custom_domain_hosting_requests")
+      .select("*").eq("id",requestId).eq("owner_id",userId).maybeSingle();
+    if(requestError||!request)return json({error:"Custom-domain request not found."},404);
+    const {data:payment}=await privateDb.from("payments").select("status,provider,currency,amount_minor").eq("id",request.payment_id).maybeSingle();
+    if(payment?.status!=="succeeded"||payment.provider!=="paystack"||payment.currency!=="USD"||Number(payment.amount_minor)!==500)return json({error:"Complete the verified $5 USD payment before connecting this domain."},409);
+    if(request.status==="active")return json({ok:true,status:"active",domain_name:request.domain_name,cloudflare_status:request.cloudflare_domain_status});
+    const dnsUrl="https://cloudflare-dns.com/dns-query?name="+encodeURIComponent(request.verification_record_name)+"&type=TXT";
+    const dnsResponse=await fetch(dnsUrl,{headers:{accept:"application/dns-json"}});
+    const dnsPayload=await dnsResponse.json().catch(()=>({}));
+    const expected="devpages-verification="+request.verification_token;
+    const answers=Array.isArray(dnsPayload.Answer)?dnsPayload.Answer:[];
+    const found=answers.some((answer:any)=>String(answer.data||"").replace(/^"+|"+$/g,"").replace(/\\\\032/g," ").trim()===expected);
+    if(!found)return json({error:"DNS verification record was not found yet. Add the TXT record exactly as shown, wait for DNS propagation, then retry.",status:"dns_pending",verification_record_name:request.verification_record_name,verification_record_type:"TXT",verification_record_value:expected},409);
+    await privateDb.from("custom_domain_hosting_requests").update({status:"dns_verified",dns_verified_at:new Date().toISOString(),last_error:null,updated_at:new Date().toISOString()}).eq("id",request.id);
+    const {data:project,error:projectError}=await db.from("website_projects").select("id,owner_id,slug,cloudflare_project_id,pages_url").eq("id",request.project_id).eq("owner_id",userId).maybeSingle();
+    if(projectError||!project||!project.cloudflare_project_id)return json({error:"The website project is no longer available for domain connection."},409);
+    const {accountId,apiToken}=await cloudflareCredentialsForProject(project.id);
+    if(!accountId||!apiToken)return json({error:"The assigned hosting account is not configured for custom-domain connections."},503);
+    const base="https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+project.slug+"/domains";
+    const headers={Authorization:"Bearer "+apiToken,"Content-Type":"application/json"};
+    let cfPayload:any;
+    const addResponse=await fetch(base,{method:"POST",headers,body:JSON.stringify({name:request.domain_name})});
+    cfPayload=await addResponse.json().catch(()=>({}));
+    if(!addResponse.ok||cfPayload.success!==true){
+      if(addResponse.status!==409)return json({error:(cfPayload.errors||[]).map((e:any)=>e.message).join("; ")||"Cloudflare could not attach this domain.",status:"dns_verified"},502);
+      const listResponse=await fetch(base+"?per_page=25",{headers});
+      cfPayload=await listResponse.json().catch(()=>({}));
+      if(!listResponse.ok||cfPayload.success!==true)return json({error:"Cloudflare already knows this domain, but its connection status could not be loaded."},502);
+    }
+    const list=Array.isArray(cfPayload.result)?cfPayload.result:[cfPayload.result].filter(Boolean);
+    const cfDomain=list.find((x:any)=>x.name===request.domain_name)||list[0];
+    if(!cfDomain)return json({error:"Cloudflare did not return the requested domain after connection."},502);
+    const cfStatus=String(cfDomain.status||cfDomain.validation_data?.status||"pending");
+    const requestStatus=cfStatus==="active"?"active":"dns_verified";
+    const {error:requestSaveError}=await privateDb.from("custom_domain_hosting_requests").update({
+      status:requestStatus,cloudflare_domain_id:cfDomain.id||null,cloudflare_domain_status:cfStatus,
+      cloudflare_validation_data:cfDomain.validation_data||null,cloudflare_verification_data:cfDomain.verification_data||null,
+      last_error:null,updated_at:new Date().toISOString()
+    }).eq("id",request.id);
+    if(requestSaveError)return json({error:"Cloudflare accepted the domain, but DEVPAGES could not save its connection status."},500);
+    await privateDb.from("external_domains").update({
+      status:cfStatus==="active"?"active":"dns_pending",cloudflare_domain_id:cfDomain.id||null,
+      cloudflare_domain_status:cfStatus,cloudflare_validation_data:cfDomain.validation_data||null,
+      cloudflare_verification_data:cfDomain.verification_data||null,last_verified_at:new Date().toISOString()
+    }).eq("id",request.external_domain_id);
+    await audit("custom_domain_hosting.dns_verified_and_connected","custom_domain_hosting_request",request.id,{domain_name:request.domain_name,cloudflare_status:cfStatus});
+    return json({ok:true,status:requestStatus,domain_name:request.domain_name,cloudflare_status:cfStatus,
+      validation_data:cfDomain.validation_data||null,verification_data:cfDomain.verification_data||null,
+      project_url:project.pages_url,message:cfStatus==="active"?"Your custom domain is connected.":"Ownership is verified and Cloudflare is processing DNS and SSL validation."});
+  }
+
   if (action === "list-customer-domains") {
     const { data, error } = await privateDb.from("external_domains")
       .select("id,project_id,domain_name,registrar,status,registered_at,expires_at,renewal_mode,dns_records,last_verified_at,cloudflare_domain_status,cloudflare_validation_data,cloudflare_verification_data,created_at")
