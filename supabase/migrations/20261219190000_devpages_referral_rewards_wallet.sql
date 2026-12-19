@@ -51,6 +51,8 @@ create table if not exists private.referral_withdrawals (
   paid_at timestamptz
 );
 create index if not exists referral_withdrawals_status_idx on private.referral_withdrawals(status,created_at desc);
+alter table private.referral_wallet_transactions add column if not exists withdrawal_id uuid references private.referral_withdrawals(id) on delete set null;
+create unique index if not exists referral_wallet_withdrawal_once on private.referral_wallet_transactions(withdrawal_id) where withdrawal_id is not null and entry_type='withdrawal';
 alter table private.referral_profiles enable row level security;
 alter table private.referral_attributions enable row level security;
 alter table private.referral_wallets enable row level security;
@@ -104,8 +106,8 @@ begin
  update private.referral_wallets set available_minor=available_minor-p_amount_minor,pending_minor=pending_minor+p_amount_minor,updated_at=now()
  where user_id=p_user_id and currency=p_currency;
  insert into private.referral_withdrawals(user_id,currency,amount_minor,spenda_uid) values(p_user_id,p_currency,p_amount_minor,v_uid) returning id into v_id;
- insert into private.referral_wallet_transactions(user_id,currency,amount_minor,entry_type,status,description)
- values(p_user_id,p_currency,-p_amount_minor,'withdrawal','pending','Spenda withdrawal request');
+ insert into private.referral_wallet_transactions(user_id,currency,amount_minor,entry_type,status,description,withdrawal_id)
+ values(p_user_id,p_currency,-p_amount_minor,'withdrawal','pending','Spenda withdrawal request',v_id);
  return jsonb_build_object('ok',true,'withdrawal_id',v_id);
 end $$;
 
@@ -118,10 +120,12 @@ begin
  if not found then raise exception 'Withdrawal request not found'; end if;
  if w.status <> 'pending' then return jsonb_build_object('ok',true,'already_reviewed',true,'status',w.status); end if;
  if p_decision='paid' then
+   update private.referral_wallet_transactions set status='paid' where withdrawal_id=w.id and entry_type='withdrawal';
    update private.referral_wallets set pending_minor=pending_minor-w.amount_minor,updated_at=now()
    where user_id=w.user_id and currency=w.currency;
    update private.referral_withdrawals set status='paid',admin_notes=left(p_notes,500),reviewed_at=now(),paid_at=now() where id=w.id;
  else
+   update private.referral_wallet_transactions set status='rejected' where withdrawal_id=w.id and entry_type='withdrawal';
    update private.referral_wallets set pending_minor=pending_minor-w.amount_minor,available_minor=available_minor+w.amount_minor,updated_at=now()
    where user_id=w.user_id and currency=w.currency;
    update private.referral_withdrawals set status='rejected',admin_notes=left(p_notes,500),reviewed_at=now() where id=w.id;
