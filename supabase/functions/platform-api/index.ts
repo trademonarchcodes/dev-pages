@@ -2664,7 +2664,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     if (projectError || !project) return json({ error: "Choose a website that belongs to your account." }, 404);
     if (!project.cloudflare_project_id) return json({ error: "Deploy this website before connecting a custom domain." }, 409);
     const { data: existing, error: existingError } = await privateDb.from("custom_domain_hosting_requests")
-      .select("id,status,order_id,payment_id").eq("domain_name", domainName).maybeSingle();
+      .select("id,owner_id,status,order_id,payment_id").eq("domain_name", domainName).maybeSingle();
     if (existingError) return json({ error: "Could not check whether this domain is already being connected." }, 500);
     if (existing && existing.owner_id !== userId) return json({ error: "This domain is already registered in DEVPAGES." }, 409);
     if (existing && ["dns_pending","dns_verified","connecting","active"].includes(existing.status)) {
@@ -2751,9 +2751,9 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     try{
       const verified=await paystackRequest("/transaction/verify/"+encodeURIComponent(reference),{},isTestAccount);
       if(verified.status!=="success"||Number(verified.amount)!==500||verified.currency!=="USD")return json({error:"Paystack verification did not confirm the exact $5 USD payment."},409);
-      const {error:savePaymentError}=await privateDb.from("payments").update({status:"succeeded",paid_at:new Date().toISOString(),channel:verified.channel||null}).eq("id",payment.id);
+      const {error:savePaymentError}=await privateDb.from("payments").update({status:"succeeded",provider_transaction_id:Number(verified.id||0)||null,settled_at:new Date().toISOString(),callback_verified_at:new Date().toISOString()}).eq("id",payment.id);
       if(savePaymentError)return json({error:"Payment was verified, but DEVPAGES could not update its ledger. Contact support; do not pay again."},500);
-      await privateDb.from("orders").update({status:"succeeded"}).eq("id",request.order_id);
+      await privateDb.from("orders").update({status:"paid",paid_at:new Date().toISOString()}).eq("id",request.order_id);
       await privateDb.from("custom_domain_hosting_requests").update({status:"dns_pending",last_error:null,updated_at:new Date().toISOString()}).eq("id",request.id);
       await privateDb.from("external_domains").update({status:"dns_pending"}).eq("id",request.external_domain_id);
       await audit("custom_domain_hosting.payment_verified","custom_domain_hosting_request",request.id,{domain_name:request.domain_name,currency:"USD",amount_minor:500});
