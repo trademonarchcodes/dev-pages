@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useState} from "react";
-import {ArrowDownToLine,ArrowUpRight,Check,Copy,Gift,Link2,RefreshCw,ShieldCheck,Users,Wallet,ExternalLink,Clock3} from "lucide-react";
+import {ArrowDownToLine,ArrowUpRight,Copy,Gift,Link2,RefreshCw,ShieldCheck,Users,Wallet,ExternalLink,Clock3} from "lucide-react";
 import {supabase} from "../lib/supabase";
 
 const SPENDA_CODE="11XL39U1";
