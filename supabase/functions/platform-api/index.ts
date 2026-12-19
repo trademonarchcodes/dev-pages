@@ -2718,7 +2718,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
     try {
       const appUrl = (Deno.env.get("DEVPAGES_APP_URL") || "https://devpagesdomain.pages.dev").replace(/\\/$/,"");
       const checkout = await paystackRequest("/transaction/initialize", { method:"POST", body:JSON.stringify({
-        email, amount:amountMinor, currency:"USD", reference, callback_url:appUrl + "/billing/return",
+        email, amount:amountMinor, currency:"USD", reference, callback_url:appUrl + "/billing/return?custom_domain_payment=1",
         metadata:{platform:"DEVPAGES",service:"custom_domain_hosting",request_id:request.id,order_id:order.id,project_id:projectId,domain:domainName}
       })});
       const { error: saveError } = await privateDb.from("payments").update({
