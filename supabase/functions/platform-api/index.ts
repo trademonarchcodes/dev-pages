@@ -735,6 +735,17 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
         const c=await cloudflareCredentialsForAccount(accountId);
         const check=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+slug,{headers:{Authorization:"Bearer "+c.apiToken}});
         if(check.ok){
+          const checkPayload=await check.json().catch(()=>({}));
+          const assignedAddress=String(checkPayload?.result?.subdomain||"").trim().toLowerCase();
+          const requestedAddress=String(row.domain_name||"").trim().toLowerCase();
+          if(assignedAddress!==requestedAddress){
+            const cleanup=await fetch("https://api.cloudflare.com/client/v4/accounts/"+accountId+"/pages/projects/"+slug,{method:"DELETE",headers:{Authorization:"Bearer "+c.apiToken}});
+            const cleanupPayload=await cleanup.json().catch(()=>({}));
+            const removed=cleanup.ok&&cleanupPayload?.success===true;
+            const message="Exact address reservation failed during recovery. Requested "+requestedAddress+"; provider assigned "+(assignedAddress||"an alternate Pages address")+". "+(removed?"The alternate project was removed.":"The alternate project needs administrator cleanup.")+" Payment/order retained for support resolution.";
+            await privateDb.from("domain_orders").update({status:"provisioning_failed",registrar_reference:removed?null:row.registrar_reference,admin_notes:message,updated_at:new Date().toISOString()}).eq("id",row.id);
+            throw new Error(message);
+          }
           const {data:project,error:pe}=await db.from("website_projects").insert({owner_id:row.customer_id,name:slug,slug,status:"draft",cloudflare_project_id:row.registrar_reference,pages_url:"https://"+row.domain_name,production_branch:"main"}).select("id,slug,cloudflare_project_id,pages_url").single();
           if(pe||!project)throw new Error("Cloudflare project is confirmed, but the DEVPAGES project record still needs recovery.");
           await privateDb.from("devcloud_project_assignments").upsert({project_id:project.id,devcloud_account_id:acct.id,cloudflare_project_id:row.registrar_reference},{onConflict:"project_id"});
