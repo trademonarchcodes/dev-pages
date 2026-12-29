@@ -2581,7 +2581,7 @@ const handler = withSupabase({ auth: "user" }, async (req: Request, ctx: Context
          const {data:old}=await privateDb.from("payments").select("id,order_id,status,checkout_url,provider_reference,provider,is_test,amount_minor,currency").eq("id",domainOrder.paystack_payment_id).maybeSingle();
          if(old?.status==="pending"&&old.checkout_url){
            try{
-             const previous=await paystackRequest("/transaction/verify/"+encodeURIComponent(old.provider_reference||""),{},old.is_test===true);
+             const previous=await paystackRequest("/transaction/verify/"+encodeURIComponent(old.provider_reference||""),{},isTestAccount||old.is_test===true);
              if(previous.status==="success"&&Number(previous.amount)===Number(old.amount_minor)&&previous.currency===old.currency){
                return json({ok:true,already_paid:true,reference:old.provider_reference,message:"This payment was already completed. We are verifying it now."});
              }
